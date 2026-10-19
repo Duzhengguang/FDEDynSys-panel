@@ -3325,7 +3325,7 @@ class App(tk.Tk):
         self._bif_scan = None         # 最近一次引擎①的扫描结果(供引擎②用)
         self._bif_scan_text = ""      # 引擎①报告文本(引擎②结果追加在后面)
 
-        self._build_cont_frame(f)
+        self._build_ocont_frame(f)
 
     # ------------------------------------------------------------------
     # 平衡点分支延拓 (引擎③ · dynanasys/cont.py)
