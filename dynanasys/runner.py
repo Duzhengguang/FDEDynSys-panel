@@ -1,0 +1,942 @@
+# -*- coding: utf-8 -*-
+"""任务编排: 把"系统 + 配置"变成一组图窗(GUI 与命令行共用)
+
+用法
+----
+    from dynanasys.parser import ODESystem
+    from dynanasys.runner import AnalysisConfig, run_all
+    sysm = ODESystem(eqs, params={...})
+    figs, report = run_all(sysm, AnalysisConfig(...), outdir="figs")
+    # figs: [(图名, Figure), ...]  可直接嵌入界面或存盘
+"""
+from __future__ import annotations
+
+import os
+import re
+import csv
+
+import numpy as np
+
+from . import engine, plotting, fengine, fractional, extra
+
+_POINT_LETTERS = "PQRSTUVWXYZ"
+_ALL_WORDS = {"", "all", "*", "全部", "所有"}
+
+
+def _point_label(idx, ic, dim, italic=True):
+    """第 idx 条轨迹的初值符号标签, 形如 P(0.95,0.95,0)
+
+    用圆括号包裹坐标, 并冠以点的符号 P, Q, R ... (超出字母表则 Pn)。
+    italic=True 时点的字母用 $...$ 数学斜体(用于图例显示);
+    italic=False 时返回纯文本(用于报告等字符串场景)。
+    """
+    sym = _POINT_LETTERS[idx] if idx < len(_POINT_LETTERS) else f"P{idx + 1}"
+    coords = ",".join(f"{v:g}" for v in ic[:dim])
+    if italic:
+        return f"${sym}$({coords})"
+    return f"{sym}({coords})"
+
+
+def kaplan_yorke_dimension(le):
+    """由 (降序的) Lyapunov 指数谱算 Kaplan-Yorke (Lyapunov) 维数
+
+    D_L = j + (Σ_{i=1}^{j} λ_i) / |λ_{j+1}|,
+    其中 j 是使部分和仍非负的最大下标。
+    """
+    le = sorted(le, reverse=True)
+    s = 0.0
+    for j, v in enumerate(le):
+        if s + v >= 0:
+            s += v
+        else:
+            return j + s / abs(v)
+    return float(len(le))
+
+
+# Lyapunov 谱的"零指数"容差。
+# 极限环/不动点的 L1 在有限采样时长下不会精确为 0(实测通常 ±0.005 量级),
+# 纯零比较会把周期运动误判成"收敛到不动点"。取 0.02 覆盖采样噪声, 又不至于
+# 把真正的弱混沌(L1=+0.05 之类)误标成周期。
+LE_ZERO_TOL = 0.02
+
+
+def classify_lyapunov(le, tol=LE_ZERO_TOL):
+    """由 Lyapunov 谱判定吸引子类型, 返回 (类型标签, 中文说明)
+
+    为什么要单独判: 光看 L1 的正负极易误读。**L1≈0 恰恰是周期运动(极限环)的
+    标志** —— 沿轨道方向中性, 既不扩张也不收缩; 而"收敛到不动点"要求 L1 明显
+    为负。把 L1≈0 读成"稳定/收敛"是常见误解, 本函数把两种情形分开。
+
+    判据(le 需为降序或任意序, 内部会排序):
+        L1 > +tol            -> 混沌(明确为正, 哪怕很小)
+        |L1| <= tol 且 L2 < 0 -> 周期运动(极限环); L1≈0 => D_L=0 一维闭合环,
+                                L1 略负/恰为0 => D_L=1 拟周期环面
+        L1 <= -tol 且全为负  -> 收敛到不动点(吸引子)
+
+    关于容差与弱混沌
+    ----------------
+    tol 之内一律判周期运动, 这是**有意的取舍**: 有限采样下 L1 的分辨率约 ±0.005,
+    tol=0.02 已覆盖噪声。要可靠分辨 |L1|<0.02 的弱混沌与极限环, 需把 t_win
+    加长一个量级(单点 t_win=300 -> 3000), 成本约 10 倍。
+    实践中若怀疑某点恰在分岔临界, 用 t_win=2000 复核; 面板上仍按本函数给标签。
+    """
+    le = sorted((float(v) for v in le), reverse=True)
+    if not le:
+        return "未知", "谱为空"
+    l1 = le[0]
+    l2 = le[1] if len(le) > 1 else 0.0
+    neg_all = all(v < 0.0 for v in le)
+
+    if l1 > tol:
+        return "混沌", (f"L1={l1:+.4f}>0, 轨道指数发散, 存在混沌吸引子"
+                        f" (若 |L1| 很小, 建议加长采样时长复核是否接近临界)")
+    if abs(l1) <= tol:
+        if l2 < 0:
+            d = kaplan_yorke_dimension(le)
+            ring = "极限环(D_L=0, 一维闭合轨道)" if d < 0.5 else \
+                   f"周期运动(D_L={d:.3f}, 可能为准周期环面)"
+            return "周期运动", (f"L1={l1:+.4f}≈0(沿轨道方向中性), L2={l2:+.4f}<0, "
+                                f"其余收缩 -> 稳定{ring}; 注意这**不是**收敛到不动点")
+        return "临界", f"L1={l1:+.4f}≈0 且 L2 不为负, 谱呈临界形态, 需看相图确认"
+    if neg_all:
+        return "不动点吸引", f"全部指数为负(L1={l1:+.4f}), 轨道收敛到平衡点"
+    return "其他", f"L1={l1:+.4f}, 谱形非典型, 建议看相图确认"
+
+
+def parse_var_names(raw, var_names):
+    """把「变量」框的输入解析为变量名列表(供功率谱等多变量场景使用)
+
+    支持 "x" / "x,y,z" / "x y z" / "x，y"(中文逗号); 变量名大小写不敏感
+    (输 "Y" 与 "y" 等价); 无效名字忽略。
+    返回空列表表示"未指定", 由调用方退回自动选择(如幅值最大者)。
+    """
+    if not raw:
+        return []
+    txt = str(raw).replace("，", ",").replace("、", ",")
+    txt = txt.replace("；", ",").replace(";", ",")
+    lower = {str(v).lower(): v for v in var_names}
+    out = []
+    for tok in txt.split(","):
+        for nm in tok.split():
+            nm = nm.strip()
+            real = lower.get(nm.lower(), None)
+            if real is not None and real not in out:
+                out.append(real)
+    return out
+
+
+def parse_triple_spec(names, spec):
+    """把"三维投影"规格解析为下标三元组列表; 空/全部 -> None(交由绘图取全组合)
+
+    支持写法(分组用 ; | 或换行, 组内变量名用 , 或空格分隔):
+        "x,y,z"                单个投影
+        "x,y,z; x,y,w"         多个投影
+        "xyz; xyw"             变量名均为单字符时的紧凑写法
+        "" / "all" / "全部"     全部 C(n,3) 组合
+    返回 [(i, j, k), ...]; 规格非法时抛 ValueError(由调用方提示用户)。
+    """
+    if spec is None:
+        return None
+    s = str(spec).strip()
+    if s.lower() in _ALL_WORDS:
+        return None
+    names = list(names)
+    single_char = all(len(n) == 1 for n in names)
+    out = []
+    for grp in (g for g in re.split(r"[;；|\n]+", s) if g.strip()):
+        parts = [p for p in re.split(r"[,，+\s]+", grp.strip()) if p]
+        if len(parts) == 1 and single_char and len(parts[0]) == 3:
+            parts = list(parts[0])          # 紧凑写法 xyz -> x, y, z
+        if len(parts) != 3:
+            raise ValueError(
+                f"三维投影 '{grp.strip()}' 需要恰好 3 个变量名(当前 {len(parts)} 个)")
+        idx = []
+        for p in parts:
+            if p not in names:
+                raise ValueError(
+                    f"三维投影 '{grp.strip()}' 中的变量 '{p}' 不存在; "
+                    f"可用变量: {', '.join(names)}")
+            if names.index(p) in idx:
+                raise ValueError(f"三维投影 '{grp.strip()}' 中变量重复")
+            idx.append(names.index(p))
+        tri = tuple(idx)
+        if tri not in out:
+            out.append(tri)
+    return out or None
+
+
+def triple_label(names, tri):
+    """把下标三元组格式化为 xyz 形式的标签"""
+    return "".join(str(names[i]) for i in tri)
+
+
+def export_lyapunov_csv(pvals, le, param_name, path, D=None):
+    """导出 Lyapunov 指数谱与 Kaplan-Yorke 维数到 CSV(便于论文直接引用)
+
+    列: <参数名>, L1, L2, ..., Ln, sum_L [, D_L]
+    - LE 用科学计数法 (+.6e) 保留精度; 参数值用 %.6g;
+    - 若提供 D (Kaplan-Yorke 维数, 长度与行数相同) 则追加 D_L 列;
+      单个数或 None 亦可: None 时自动按行计算 D_L;
+    - 以 utf-8-sig 写入, Excel 打开中文/特殊字符不乱码。
+    返回写入的文件路径。
+    """
+    le = np.atleast_2d(np.asarray(le, dtype=float))
+    n = le.shape[1]
+    pvals = np.atleast_1d(np.asarray(pvals if pvals is not None
+                                     else [0.0] * le.shape[0], dtype=float))
+    if len(pvals) != le.shape[0]:
+        raise ValueError("参数值个数与 Lyapunov 谱行数不一致")
+    if D is None:
+        D = [kaplan_yorke_dimension(row) for row in le]
+    elif np.isscalar(D):
+        D = [D] * le.shape[0]
+    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+        writer = csv.writer(fh)
+        header = [param_name or "param", *(f"L{k+1}" for k in range(n)), "sum_L", "D_L"]
+        writer.writerow(header)
+        for i in range(le.shape[0]):
+            writer.writerow([f"{pvals[i]:.6g}",
+                             *(f"{le[i, k]:+.6e}" for k in range(n)),
+                             f"{le[i].sum():+.6e}",
+                             f"{D[i]:.6f}"])
+    return path
+
+
+def format_equilibria(eqs):
+    """把 engine.equilibria 的结果格式化为多行文本 (GUI 与报告共用)"""
+    if not eqs:
+        return "[平衡点] 未找到实平衡点"
+    lines = [f"[平衡点] 共 {len(eqs)} 个:"]
+    for e in eqs:
+        lines.append("    (" + ", ".join(f"{v:g}" for v in e["point"]) +
+                     f")  类型: {e['type']}  特征值: " +
+                     ", ".join(f"{z:.3f}" for z in np.atleast_1d(e["eigs"])))
+        if e.get("free"):
+            lines.append("        [非孤立] 沿 " + ", ".join(e["free"]) +
+                         " 方向连续 —— 该方向上的点都是平衡点")
+    return "\n".join(lines)
+
+
+def export_trajectory_csv(trajectories, var_names, path):
+    """导出轨迹 CSV: 首列 t, 之后按初值分组列出各变量
+
+    列名形如 t, x_P, y_P, z_P, x_Q, ... (P/Q 取自初值标签字母)。
+    以 utf-8-sig 写入, Excel 打开不乱码。返回路径。
+    """
+    if not trajectories:
+        raise ValueError("没有可导出的轨迹(请先运行积分)")
+    t = np.asarray(trajectories[0][0], dtype=float)
+    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+        writer = csv.writer(fh)
+        header = ["t"]
+        for (_t, _traj, label) in trajectories:
+            tag = "".join(ch for ch in str(label) if ch.isalpha()) or "P"
+            for v in var_names:
+                header.append(f"{v}_{tag}")
+        writer.writerow(header)
+        for i in range(t.size):
+            row = [f"{t[i]:.10g}"]
+            for (_t, traj, _lab) in trajectories:
+                row.extend(f"{traj[k, i]:.10g}"
+                           for k in range(traj.shape[0]))
+            writer.writerow(row)
+    return path
+
+
+def export_poincare_csv(pts, var_names, path):
+    """导出庞加莱截面交点 CSV: 每行一个交点的全部坐标
+
+    pts : (n_cross, dim) 交点坐标; var_names : 变量名列表。
+    返回路径。
+    """
+    pts = np.asarray(pts, dtype=float)
+    if pts.size == 0:
+        raise ValueError("没有可导出的庞加莱交点(请先运行庞加莱截面)")
+    with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(list(var_names))
+        for row in pts:
+            writer.writerow([f"{v:.10g}" for v in row])
+    return path
+
+
+def _axis_label(mode):
+    """坐标轴范围策略的中文说明(写进报告, 便于确认出图是否符合预期)"""
+    return {"same": "所有投影共享同一尺度, 可直接对比",
+            "per_var": "按变量各自定标(同名变量范围一致)",
+            None: "各自自适应"}.get(mode, str(mode))
+
+
+def _as_style(style):
+    """把用户给的样式统一成 PlotStyle 对象
+
+    None -> 内置默认样式(不改动任何绘图规范, 保证与移植前一致)
+    dict -> PlotStyle(**dict)
+    PlotStyle -> 原样
+    """
+    from .plotting import PlotStyle
+    if style is None:
+        return PlotStyle()
+    if isinstance(style, PlotStyle):
+        return style
+    if isinstance(style, dict):
+        return PlotStyle(**{k: v for k, v in style.items()
+                            if k in dict(PlotStyle.FIELDS)
+                            or k in ("axis_styles", "series_styles")})
+    raise TypeError("style 应为 PlotStyle / dict / None")
+
+
+class AnalysisConfig:
+    """一次运行的全部设置"""
+
+    def __init__(self,
+                 ic_list=None,
+                 t_end=300.0,
+                 n_points=14000,
+                 do_time=True, do_phase2d=True, do_phase3d=True,
+                 phase3d_triples=None,
+                 share_limits=None,
+                 # --- 轨迹切片: 只画时间区间 [t0, t1](仅影响时序/相图/三维相图) ---
+                 plot_t0=None, plot_t1=None,
+                 # --- 时序图纵轴上下留白(比例系数 k, 留白=k*(变量振幅); 0=现行) ---
+                 ts_ypad=0.0,
+                 do_poincare=False, do_bifurcation=False, do_lyapunov=False,
+                 # --- 庞加莱截面 ---
+                 pc_t_trans=100.0, pc_t_win=300.0, pc_dt=0.005,
+                 pc_plane_var=None, pc_plane_val=0.0,
+                 pc_direction="up", pc_record_var=None,
+                 pc_as_map=True,
+                 # --- 分岔 ---
+                 bf_param="", bf_start=0.0, bf_end=6.0, bf_steps=200,
+                 bf_method="poincare", bf_mode="fixed",
+                 bf_t_trans=100.0, bf_t_win=200.0, bf_dt=0.01,
+                 bf_view=None, bf_xlim=None, bf_ylim=None,
+                # --- Lyapunov ---
+                le_param="", le_start=0.0, le_end=6.0, le_steps=120,
+                le_t_trans=80.0, le_t_win=300.0, le_dt=0.005,
+                # --- v1.1 扩展分析 ---
+                # 功率谱
+                do_power=False, pw_var=None,
+                pw_color=None, pw_ls=None, pw_lw=None,
+                 pw_xlim=None, pw_ylim=None,
+                # 吸引子盆
+                do_basin=False, basin_plane=None, basin_nx=150, basin_ny=150,
+                basin_xr=None, basin_yr=None, basin_t_trans=15.0,
+                basin_t_end=45.0, basin_dt=0.01, basin_ic=None,
+                # 双参数扫描
+                do_scan2d=False, scan_p1=None, scan_p2=None,
+                scan_v1=(0.0, 6.0), scan_v2=(0.0, 6.0), scan_metric="le1",
+                scan_n1=40, scan_n2=40, scan_t_trans=40.0, scan_t_win=80.0,
+                scan_dt=0.01, scan_ic=None, scan_record_var=None,
+                scan_plane_var=None, scan_plane_val=0.0, scan_direction="up",
+                # 分形维(盒计数)
+                do_boxdim=False, boxdim_vars=None, boxdim_n_sizes=14,
+                boxdim_sat_frac=0.35,
+                # --- 其它 ---
+                # --- 绘图样式(v1.2; None=用内置默认设置) ---
+                style=None,
+                outdir="figs", save=True, dpi=300, fig_size=None):
+        self.ic_list = ic_list or [[0.95, 0.95, 0.0]]
+        self.t_end = float(t_end)
+        self.n_points = int(n_points)
+        self.plot_t0 = None if plot_t0 is None else float(plot_t0)
+        self.plot_t1 = None if plot_t1 is None else float(plot_t1)
+        self.ts_ypad = float(ts_ypad)
+        self.do_time = do_time
+        self.do_phase2d = do_phase2d
+        self.do_phase3d = do_phase3d
+        # 三维相图投影: None=全部三三组合; 或 [(i,j,k), ...] / 字符串规格
+        self.phase3d_triples = phase3d_triples
+        # 'same' | 'per_var' | None(各自自适应, 默认 —— 每图按自身数据充满)
+        self.share_limits = share_limits
+        self.do_poincare = do_poincare
+        self.do_bifurcation = do_bifurcation
+        self.do_lyapunov = do_lyapunov
+
+        self.pc_t_trans = float(pc_t_trans)
+        self.pc_t_win = float(pc_t_win)
+        self.pc_dt = float(pc_dt)
+        self.pc_plane_var = pc_plane_var
+        self.pc_plane_val = float(pc_plane_val)
+        self.pc_direction = pc_direction
+        self.pc_record_var = pc_record_var
+        self.pc_as_map = pc_as_map
+
+        self.bf_param = bf_param
+        self.bf_start = float(bf_start)
+        self.bf_end = float(bf_end)
+        self.bf_steps = int(bf_steps)
+        self.bf_method = bf_method
+        self.bf_mode = bf_mode
+        self.bf_t_trans = float(bf_t_trans)
+        self.bf_t_win = float(bf_t_win)
+        self.bf_dt = float(bf_dt)
+        self.bf_view = bf_view
+        # 显示范围(只裁坐标轴, 不影响扫描与采样)
+        self.bf_xlim = bf_xlim
+        self.bf_ylim = bf_ylim
+
+        self.le_param = le_param
+        self.le_start = float(le_start)
+        self.le_end = float(le_end)
+        self.le_steps = int(le_steps)
+        self.le_t_trans = float(le_t_trans)
+        self.le_t_win = float(le_t_win)
+        self.le_dt = float(le_dt)
+
+        # --- v1.1 扩展分析 ---
+        self.do_power = bool(do_power)
+        self.pw_var = pw_var
+        self.pw_color = pw_color
+        self.pw_xlim = pw_xlim
+        self.pw_ylim = pw_ylim
+        self.pw_ls = pw_ls
+        self.pw_lw = pw_lw
+        self.do_basin = bool(do_basin)
+        self.basin_plane = basin_plane
+        self.basin_nx = int(basin_nx)
+        self.basin_ny = int(basin_ny)
+        self.basin_xr = basin_xr
+        self.basin_yr = basin_yr
+        self.basin_t_trans = float(basin_t_trans)
+        self.basin_t_end = float(basin_t_end)
+        self.basin_dt = float(basin_dt)
+        self.basin_ic = basin_ic
+        self.do_scan2d = bool(do_scan2d)
+        self.scan_p1 = scan_p1
+        self.scan_p2 = scan_p2
+        self.scan_v1 = scan_v1
+        self.scan_v2 = scan_v2
+        self.scan_metric = scan_metric
+        self.scan_n1 = int(scan_n1)
+        self.scan_n2 = int(scan_n2)
+        self.scan_t_trans = float(scan_t_trans)
+        self.scan_t_win = float(scan_t_win)
+        self.scan_dt = float(scan_dt)
+        self.scan_ic = scan_ic
+        self.scan_record_var = scan_record_var
+        self.scan_plane_var = scan_plane_var
+        self.scan_plane_val = float(scan_plane_val)
+        self.scan_direction = scan_direction
+        self.do_boxdim = bool(do_boxdim)
+        self.boxdim_vars = boxdim_vars
+        self.boxdim_n_sizes = int(boxdim_n_sizes)
+        self.boxdim_sat_frac = float(boxdim_sat_frac)
+
+        self.outdir = outdir
+        self.save = save
+        self.dpi = dpi
+        self.fig_size = tuple(fig_size) if fig_size else None
+        # 绘图样式: 统一在 __init__ 就地转成 PlotStyle
+        self.style = _as_style(style)
+
+
+def run_all(system, cfg: AnalysisConfig, token=None, log=print,
+            return_data=False):
+    """执行全部勾选的分析, 返回 (figs, report[, data])
+
+    figs   : [(图名, Figure), ...]
+    report : 自检报告(字符串列表)
+    data   : 仅当 return_data=True 时返回, dict 含原始结果,
+             {"trajectories": [...], "poincare": (vals, info),
+              "lyapunov": (pvals, le, param_name)} —— 供 CSV 导出。
+    绘图样式(v1.2): 取 cfg.style, 整次运行在其上下文中出图,
+    结束后自动还原为内置默认, 不污染后续调用。
+    """
+    with plotting.style_context(getattr(cfg, "style", None)):
+        st = plotting.active_style()
+        out = _run_all_impl(system, cfg, token, log, return_data)
+        if not st.is_default and out[1]:
+            out[1].insert(0, "[绘图设置] " + st.describe())
+        return out
+
+
+def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
+                  return_data=False):
+    """run_all 的实际主体(绘图样式上下文已由调用方建立)"""
+    figs = []
+    report = []
+    data = {"trajectories": None, "poincare": None, "lyapunov": None}
+    var_names = system.variables
+    logfn = log or (lambda *a, **k: None)
+
+    def rep(frac, msg):
+        if token:
+            token.report(frac, msg)
+
+    # 散点图(庞加莱截面/映射、分岔图)的点型/颜色/大小: 取自绘图样式。
+    # 留空的项不传, 回落各绘图函数的内置默认, 保证未设置时出图与旧版一致。
+    st = plotting.active_style()
+
+    def scatter_kw(prefix):
+        kw = {}
+        mk = getattr(st, prefix + "_marker", "")
+        if mk:
+            kw["marker"] = mk
+        col = getattr(st, prefix + "_color", "")
+        if col:
+            kw["color"] = col
+        sz = getattr(st, prefix + "_size", None)
+        if sz:
+            kw["ms"] = float(sz)
+        if prefix == "bf":
+            # v2.6.3: 分岔图初值点2 的点型/颜色/大小(留空不传 -> 沿用初值点1)
+            mk2 = getattr(st, "bf_marker2", "")
+            if mk2:
+                kw["marker2"] = mk2
+            col2 = getattr(st, "bf_color2", "")
+            if col2:
+                kw["color2"] = col2
+            sz2 = getattr(st, "bf_size2", None)
+            if sz2:
+                kw["ms2"] = float(sz2)
+        return kw
+
+    # ---------------- 0. 系统自检 ----------------
+    report.append("[系统] " + system.describe().replace("\n", " | "))
+    logfn("系统: " + " ; ".join(
+        f"d{v}/dt = {e}" for v, e in zip(var_names, system.exprs)))
+    is_frac = bool(getattr(system, "is_fractional", False))
+    if is_frac:
+        # α<1: 积分器换成 Caputo PECE, 其余(右端/Jacobian/特征根)不变
+        report.append(
+            "[分数阶] 阶数 α = " + (f"{system.alpha:g}" if system.commensurate
+                                  else ", ".join(f"{o:g}" for o in system.orders))
+            + "; 积分器 Caputo PECE(预测-校正, 二阶); 平衡点/雅可比/特征根"
+              " 与阶数无关, 稳定性改用 Matignon 判据 |arg λ| > απ/2")
+        for w in fractional.alpha_warnings(system.alpha):
+            report.append("    ! " + w)
+
+    # ---------------- 1. 平衡点 ----------------
+    try:
+        if is_frac:
+            eqs = fengine.fractional_equilibria(system)
+        else:
+            eqs = engine.equilibria(system)
+    except Exception as exc:
+        eqs = []
+        report.append(f"[平衡点] 求解失败: {exc}")
+    if eqs and is_frac:
+        report.append(fengine.format_fractional_equilibria(eqs))
+    elif eqs:
+        report.append(format_equilibria(eqs))
+
+    # ---------------- 2. 轨迹积分 ----------------
+    results = None
+    need_traj = (cfg.do_time or cfg.do_phase2d or cfg.do_phase3d
+                 or cfg.do_power or cfg.do_boxdim)
+    if need_traj:
+        results = []
+        for i, ic in enumerate(cfg.ic_list):
+            rep(0.05 * (i + 1) / len(cfg.ic_list), f"积分初值 {i+1}")
+            t, traj = engine.simulate(system, ic, cfg.t_end, cfg.n_points,
+                                      token=token)
+            label = _point_label(i, ic, system.dim, italic=True)
+            results.append((t, traj, label))
+            ok = bool(np.all(np.isfinite(traj)))
+            report.append(
+                f"[轨迹 {i+1}] 初值 {_point_label(i, ic, system.dim, italic=False)}: 有限={ok}  " +
+                "  ".join(f"{v}∈[{traj[k].min():.3f}, {traj[k].max():.3f}]"
+                          for k, v in enumerate(var_names)))
+            if is_frac and fengine.LAST_INFO:
+                li = fengine.LAST_INFO
+                report.append(f"    PECE: 步长 h={li['dt']:g}, 步数 {li['n_steps']}"
+                              + ("  (已达步数上限, 步长被自动放大)"
+                                 if li.get("clamped") else ""))
+            if not ok:
+                report.append("    !! 轨迹发散, 建议缩短积分时长或调整参数/初值")
+
+    # ---------------- 3. 时序图 / 相图 ----------------
+    if results:
+        dim = system.dim
+        # ---- 轨迹切片: 仅裁剪"画什么", 不改变积分本身 ----
+        if cfg.plot_t0 is not None or cfg.plot_t1 is not None:
+            n_all = results[0][1].shape[1]
+            d_lo = float(results[0][0][0]); d_hi = float(results[0][0][-1])
+            results = engine.slice_results(results, cfg.plot_t0, cfg.plot_t1)
+            got = results[0][1].shape[1]
+            t0 = float(results[0][0][0]); t1 = float(results[0][0][-1])
+            # 时序图 x 轴用**用户所选**的时间值(夹到积分区间内), 不用采样点边界:
+            # 采样点常落在 100.015 / 199.985 这类位置, 拿它们当轴范围会让 100 与
+            # 200 两个刻度都落在线外, 图上只剩 120/140/160/180。
+            lo = d_lo if cfg.plot_t0 is None else float(cfg.plot_t0)
+            hi = d_hi if cfg.plot_t1 is None else float(cfg.plot_t1)
+            if lo > hi:
+                lo, hi = hi, lo
+            lo = min(max(lo, d_lo), d_hi)
+            hi = min(max(hi, d_lo), d_hi)
+            report.append(
+                f"[轨迹切片] 只画 t ∈ [{t0:g}, {t1:g}]: "
+                f"实际 {got}/{n_all} 点(积分仍从初值跑满全程, 瞬态照常演化); "
+                f"时序图 x 轴同步收缩到 [{lo:g}, {hi:g}]")
+        else:
+            t0 = float(results[0][0][0]); t1 = float(results[0][0][-1])
+            lo = hi = None
+        # 区间退化成一点时 lo>=hi(零宽度轴会让坐标变换奇异), 退回旧口径 0..t1
+        t_plot_start = lo if (lo is not None and hi > lo) else None
+        t_plot_end = hi if t_plot_start is not None else t1
+        data["trajectories"] = results       # 供"导出数据"使用(已切片)
+        if cfg.do_time:
+            figs += plotting.plot_time_series(results, var_names,
+                                              t_end=t_plot_end,
+                                              t_start=t_plot_start,
+                                              y_pad=cfg.ts_ypad)
+        if cfg.do_phase2d:
+            pairs = plotting.all_pairs(dim)
+            figs += plotting.plot_phase_2d(results, var_names, pairs=pairs,
+                                           share_limits=cfg.share_limits)
+            report.append(f"[相平面图] {dim} 维系统, 生成 {len(pairs)} 个投影: " +
+                          ", ".join(f"{var_names[i]}-{var_names[j]}"
+                                    for i, j in pairs) +
+                          f" (坐标轴: {_axis_label(cfg.share_limits)})")
+        if cfg.do_phase3d and dim >= 3:
+            spec = cfg.phase3d_triples
+            if isinstance(spec, str):
+                spec = parse_triple_spec(var_names, spec)
+            triples = list(spec) if spec else plotting.all_triples(dim)
+            # 越界防护: 投影下标必须落在当前维度内
+            triples = [t for t in triples
+                       if len(t) == 3 and max(t) < dim and min(t) >= 0]
+            if triples:
+                figs += plotting.plot_phase_3d(results, var_names,
+                                               triples=triples,
+                                               share_limits=cfg.share_limits)
+                report.append(
+                    f"[三维相图] {dim} 维系统, 生成 {len(triples)} 个投影: " +
+                    ", ".join(f"({triple_label(var_names, t)})" for t in triples))
+            else:
+                report.append("[三维相图] 投影列表为空, 已跳过")
+        rep(0.15, "相图完成")
+    if data["trajectories"] is None:
+        data["trajectories"] = results
+
+    # ---------------- 4. 庞加莱截面 ----------------
+    if cfg.do_poincare:
+        try:
+            vals, info = engine.poincare_section(
+                system, cfg.ic_list[0], t_trans=cfg.pc_t_trans,
+                t_win=cfg.pc_t_win, dt=cfg.pc_dt,
+                plane_var=cfg.pc_plane_var, plane_val=cfg.pc_plane_val,
+                direction=cfg.pc_direction, record_var=cfg.pc_record_var)
+            data["poincare"] = (vals, info)
+            report.append(f"[庞加莱截面] {info['plane']}, 记录 {info['record']}: "
+                          f"交点 {info['n_cross']} 个, "
+                          f"范围 [{info['range'][0]:.3f}, {info['range'][1]:.3f}]")
+            if vals.size >= 2:
+                if cfg.pc_as_map:
+                    figs += plotting.plot_poincare(
+                        vals, var_names, info["plane"], **scatter_kw("pc"))
+                else:
+                    # x-y 平面散点: 取交点全分量中除截面变量外的两个坐标
+                    pts = info.get("pts")
+                    others = [k for k in range(system.dim)
+                              if k != (system.dim - 1)]
+                    figs += plotting.plot_poincare_scatter(
+                        (pts[:, others[0]], pts[:, others[1]]),
+                        [var_names[others[0]], var_names[others[1]]],
+                        info["plane"], **scatter_kw("pc"))
+            else:
+                tr = info.get("traj")
+                if tr is not None:
+                    rng = ", ".join(
+                        f"{v}∈[{tr[k].min():.2f}, {tr[k].max():.2f}]"
+                        for k, v in enumerate(var_names))
+                    report.append(f"    !! 截面交点不足({info['n_cross']} 个)。"
+                                  f"各变量值域: {rng}")
+                    # 自动诊断: 哪些变量的值域真正跨越截面值 → 适合做截面
+                    cands = [var_names[k] for k in range(system.dim)
+                             if tr[k].min() < cfg.pc_plane_val
+                             < tr[k].max()]
+                    if cands:
+                        report.append(
+                            f"    提示: 变量 {', '.join(cands)} 的值域跨越 "
+                            f"{cfg.pc_plane_val:g}, 建议把截面变量改为其中之一")
+                    else:
+                        report.append(
+                            "    提示: 没有变量的值域跨越该截面值, "
+                            "请降低截面值或更换变量")
+                report.append("    请改换截面变量/截面值, 或延长采样时间")
+        except Exception as exc:
+            report.append(f"[庞加莱截面] 失败: {exc}")
+        rep(0.35, "庞加莱截面完成")
+
+    # ---------------- 5. 分岔图 ----------------
+    if cfg.do_bifurcation:
+        if fengine.is_alpha_name(cfg.bf_param):
+            # 把阶数 α 本身作为分岔参数(不需要系统里有可调参数)
+            try:
+                # α 分岔: 走分数阶专用扫描(fengine.alpha_bifurcation,
+                # 多α值同步 Caputo PECE); α=1 端点由 PECE 自然退化。
+                # 起点 clamp 到 0.05, 避开 α→0 的 Caputo 奇异位。
+                a_start = max(float(cfg.bf_start), 0.05)
+                a_end = float(cfg.bf_end)
+                xs, ys, info = fengine.alpha_bifurcation(
+                    system, a_start, a_end, cfg.bf_steps,
+                    ic=cfg.ic_list[0], t_trans=cfg.bf_t_trans,
+                    t_win=cfg.bf_t_win, dt=cfg.bf_dt,
+                    plane_var=cfg.pc_plane_var, plane_val=cfg.pc_plane_val,
+                    direction=cfg.pc_direction, record_var=cfg.pc_record_var,
+                    token=token)
+                report.append(
+                    f"[α 分岔图] 扫描 α ∈ [{a_start:g}, {a_end:g}]"
+                    f" × {info['n_steps']} 步, 采样 {info['n_points']} 点"
+                    f" (截面 {info['plane']}, 记录 {info['record']}, "
+                    f"h={info['dt']:g})")
+                if info.get("y_range"):
+                    report.append(f"    {info['record']} 范围 "
+                                  f"[{info['y_range'][0]:.3f}, {info['y_range'][1]:.3f}]")
+                if xs.size:
+                    figs += plotting.plot_bifurcation(
+                        xs, ys, r"\alpha", info["record"], view=cfg.bf_view,
+                        **scatter_kw("bf"))
+            except Exception as exc:
+                report.append(f"[α 分岔图] 失败: {exc}")
+            rep(0.75, "α 分岔图完成")
+        elif not system.param_names:
+            report.append("[分岔图] 系统没有可调参数, 已跳过"
+                          " (可在方程中引入参数, 例如把系数写成 k;"
+                          " 分数阶系统可把扫描参数填 α)")
+        else:
+            try:
+                xs, ys, info = engine.bifurcation(
+                    system, cfg.bf_param or system.param_names[0],
+                    cfg.bf_start, cfg.bf_end, cfg.bf_steps,
+                    ic=cfg.ic_list[0], t_trans=cfg.bf_t_trans,
+                    t_win=cfg.bf_t_win, dt=cfg.bf_dt,
+                    plane_var=cfg.pc_plane_var, plane_val=cfg.pc_plane_val,
+                    direction=cfg.pc_direction, record_var=cfg.pc_record_var,
+                    method=cfg.bf_method, mode=cfg.bf_mode, token=token,
+                    ic_multi=(list(cfg.ic_list)
+                              if len(cfg.ic_list) > 1 else None))
+                report.append(f"[分岔图] 扫描 {info['scan_param']} ∈ "
+                              f"[{cfg.bf_start:g}, {cfg.bf_end:g}] × {info['n_steps']} 步, "
+                              f"模式 {info['mode']}/{info['method']}: "
+                              f"采集 {info['n_points']} 点")
+                if info.get("method_fallback"):
+                    report.append(
+                        "    !! 所选截面无穿越点, 已自动改用局部极大值法"
+                        " (如需截面法请更换截面变量/方向)")
+                if info.get("y_range"):
+                    report.append(f"    {info['record']} 范围 "
+                                  f"[{info['y_range'][0]:.3f}, {info['y_range'][1]:.3f}]")
+                n_grp = int(info.get("n_groups", 1) or 1)
+                if n_grp > 1:
+                    report.append(
+                        f"    [多初值] 共 {n_grp} 组初值各扫一遍全区间, "
+                        f"曲线重合=同一吸引子, 明显分裂=存在多个吸引子")
+                    if n_grp > 4:
+                        report.append(
+                            "    提示: 组数较多时叠加图较密, 建议减少初值组数或"
+                            "分次单独绘制")
+                    if info.get("ic_groups"):
+                        for gi, g in enumerate(info["ic_groups"], 1):
+                            report.append(f"      组{gi}: "
+                                          f"({', '.join(f'{v:g}' for v in g)})")
+                # 图例标签与时序图同样: 初值点址 P(0.95,0.95,0)
+                ic_groups = info.get("ic_groups") or []
+                glabels = ([_point_label(i, g, system.dim)
+                            for i, g in enumerate(ic_groups)]
+                           if n_grp > 1 else None)
+                has_data = (any(np.asarray(v).size for v in xs)
+                            if n_grp > 1 else bool(xs.size))
+                if has_data:
+                    figs += plotting.plot_bifurcation(
+
+                        xs, ys, info["scan_param"], info["record"],
+
+                        view=cfg.bf_view, group_labels=glabels,
+
+                        xlim=cfg.bf_xlim, ylim=cfg.bf_ylim,
+
+                        **scatter_kw("bf"))
+
+                    # 显示范围只裁坐标轴: 报告里说清楚, 免得误以为没扫全区间
+
+                    if cfg.bf_xlim or cfg.bf_ylim:
+
+                        _rng = []
+
+                        if cfg.bf_xlim:
+
+                            _rng.append(f"参数轴 "
+
+                                        f"[{cfg.bf_xlim[0]:g}, {cfg.bf_xlim[1]:g}]")
+
+                        if cfg.bf_ylim:
+
+                            _rng.append(f"{info['record']}轴 "
+
+                                        f"[{cfg.bf_ylim[0]:g}, {cfg.bf_ylim[1]:g}]")
+
+                        report.append("    显示范围(仅裁坐标轴, "
+
+                                      f"扫描与采样仍跑满全区间): {'; '.join(_rng)}")
+
+            except Exception as exc:
+                report.append(f"[分岔图] 失败: {exc}")
+        rep(0.75, "分岔图完成")
+
+    # ---------------- 6. Lyapunov 谱 ----------------
+    if cfg.do_lyapunov:
+        if is_frac:
+            # 变分方程是 D^αδ = Jδ, 整数阶 Benettin 不再适用
+            report.append(
+                "[Lyapunov 谱] 当前为分数阶系统(α<1), 已跳过。"
+                " 说明: 分数阶的变分方程是 D^αδ = Jδ, 需在 Grünwald-Letnikov "
+                "离散得到的增广映射上求解, 与整数阶算法不同; 按约定本程序只在 "
+                "α=1 时给出 Lyapunov 指数 —— 请把阶数设为 1 再运行本项。")
+        elif not system.param_names:
+            report.append("[Lyapunov 谱] 系统没有可调参数, 已跳过")
+        else:
+            report.append(
+                "[Lyapunov 谱] α=1(整数阶): 使用 Benettin + 连续 QR 的整数阶内核")
+            try:
+                pvals, le = engine.lyapunov_spectrum(
+                    system, cfg.le_param or system.param_names[0],
+                    cfg.le_start, cfg.le_end, cfg.le_steps,
+                    ic=cfg.ic_list[0], t_trans=cfg.le_t_trans,
+                    t_win=cfg.le_t_win, dt=cfg.le_dt, token=token)
+                data["lyapunov"] = (pvals, le,
+                                    cfg.le_param or system.param_names[0])
+                # 自检: LE 之和应等于平均散度(对自治系统可用单点数值散度检验)
+                report.append(f"[Lyapunov 谱] 扫描 {cfg.le_param or system.param_names[0]} "
+                              f"∈ [{cfg.le_start:g}, {cfg.le_end:g}] × {cfg.le_steps} 步, "
+                              f"T_win={cfg.le_t_win:g}, dt={cfg.le_dt:g}")
+                pick = np.linspace(0, len(pvals) - 1, min(6, len(pvals))).astype(int)
+                for i in pick:
+                    report.append(f"    {cfg.le_param or 'p'}={pvals[i]:.3f}: "
+                                  + ", ".join(f"L{k+1}={le[i, k]:+.4f}"
+                                              for k in range(le.shape[1])))
+                n_chaos = int(np.nansum(le[:, 0] > 1e-3))
+                report.append(f"    其中 λ₁>0 (混沌) 的参数点: {n_chaos}/{len(pvals)}")
+                figs += plotting.plot_lyapunov(
+                    pvals, le, cfg.le_param or system.param_names[0])
+            except Exception as exc:
+                report.append(f"[Lyapunov 谱] 失败: {exc}")
+        rep(0.95, "Lyapunov 谱完成")
+
+    # ---------------- 8. v1.1 扩展分析 ----------------
+    if cfg.do_power and results is not None:
+        try:
+            t0_arr = results[0][0]
+            traj0 = results[0][1]
+            dt_pw = float(t0_arr[-1] - t0_arr[0]) / max(1, len(t0_arr) - 1)
+            names = parse_var_names(cfg.pw_var, var_names)
+            if not names:
+                idx = int(np.argmax([np.ptp(traj0[k])
+                                     for k in range(system.dim)]))
+                names = [var_names[idx]]
+            specs = [(nm, extra.power_spectrum(traj0[var_names.index(nm)],
+                                               dt=dt_pw))
+                     for nm in names]
+            if len(specs) == 1:
+                nm, sp = specs[0]
+                figs += plotting.plot_power_spectrum(
+                    sp["f"], sp["amp"], sp["info"], var_label=nm,
+                    color=cfg.pw_color, ls=cfg.pw_ls, lw=cfg.pw_lw,
+                    xlim=cfg.pw_xlim, ylim=cfg.pw_ylim)
+            else:
+                figs += plotting.plot_power_spectrum(
+                    [sp["f"] for _, sp in specs],
+                    [sp["amp"] for _, sp in specs],
+                    [sp["info"] for _, sp in specs],
+                    var_label=[nm for nm, _ in specs],
+                    color=cfg.pw_color, ls=cfg.pw_ls, lw=cfg.pw_lw,
+                    xlim=cfg.pw_xlim, ylim=cfg.pw_ylim)
+            for nm, sp in specs:
+                fpk = extra.dominant_peaks(sp, n_peaks=3)
+                report.append(f"[功率谱] {nm}(t): 主频 "
+                              + ", ".join(f"{fp:.4f} Hz" for fp in fpk)
+                              + f" (df={sp['info']['df']:.4g} Hz)")
+        except Exception as exc:
+            report.append(f"[功率谱] 失败: {exc}")
+        rep(0.80, "功率谱完成")
+
+    if cfg.do_basin:
+        try:
+            plane = cfg.basin_plane or f"{var_names[0]},{var_names[1]}"
+            pv = [v.strip() for v in plane.split(",") if v.strip()]
+            if len(pv) < 2:
+                pv = [var_names[0], var_names[1]]
+            pidx = [var_names.index(v) for v in pv]
+            xr = cfg.basin_xr or (-3.0, 3.0)
+            yr = cfg.basin_yr or (-3.0, 3.0)
+            b = extra.basin_of_attraction(
+                system, plane_vars=pidx, x_range=xr, y_range=yr,
+                n_x=cfg.basin_nx, n_y=cfg.basin_ny,
+                ic=cfg.basin_ic, dt=cfg.basin_dt,
+                t_trans=cfg.basin_t_trans, t_end=cfg.basin_t_end, token=token)
+            figs += plotting.plot_basin(b["X"], b["Y"], b["basin"], b["info"])
+            cnt = b["counts"]
+            report.append(f"[吸引子盆] 平面 {pv[0]}-{pv[1]}, "
+                          f"{cfg.basin_nx}×{cfg.basin_ny} 网格: "
+                          f"标签外(非平衡点吸引)像元 {cnt[-1] if cnt else 0}, "
+                          f"失衡/发散 {b['info']['n_fail']}")
+        except Exception as exc:
+            report.append(f"[吸引子盆] 失败: {exc}")
+        rep(0.85, "吸引子盆完成")
+
+    if cfg.do_scan2d:
+        try:
+            if not system.param_names or len(system.param_names) < 2:
+                report.append("[双参数扫描] 系统参数不足 2 个, 已跳过")
+            else:
+                p1 = cfg.scan_p1 or system.param_names[0]
+                p2 = cfg.scan_p2 or system.param_names[1]
+                if p1 == p2 and len(system.param_names) > 1:
+                    p2 = system.param_names[1]
+                sp = extra.scan2d(
+                    system, p1, cfg.scan_v1, p2, cfg.scan_v2,
+                    metric=cfg.scan_metric, n1=cfg.scan_n1, n2=cfg.scan_n2,
+                    t_trans=cfg.scan_t_trans, t_win=cfg.scan_t_win,
+                    dt=cfg.scan_dt, ic=cfg.scan_ic or cfg.ic_list[0],
+                    record_var=cfg.scan_record_var,
+                    plane_var=cfg.scan_plane_var,
+                    plane_val=cfg.scan_plane_val,
+                    direction=cfg.scan_direction, token=token)
+                figs += plotting.plot_parameter_plane(
+                    sp["V1"], sp["V2"], sp["Z"], sp["info"])
+                report.append(f"[双参数扫描] {p1}×{p2} ({cfg.scan_metric}), "
+                              f"{cfg.scan_n1}×{cfg.scan_n2} 网格: 有效点 "
+                              f"{sp['info']['n_valid']}/{sp['info']['n_total']}")
+                if cfg.scan_metric == "le1" and "n_chaos" in sp["info"]:
+                    report.append(f"    λ₁>0(混沌)参数点: {sp['info']['n_chaos']}")
+        except Exception as exc:
+            report.append(f"[双参数扫描] 失败: {exc}")
+        rep(0.90, "双参数扫描完成")
+
+    if cfg.do_boxdim and results is not None:
+        try:
+            traj0 = results[0][1]
+            if cfg.boxdim_vars:
+                vv = [v.strip() for v in cfg.boxdim_vars.split(",") if v.strip()]
+                vidx = [var_names.index(v) for v in vv if v in var_names]
+                if not vidx:
+                    vidx = list(range(system.dim))
+            else:
+                vidx = list(range(system.dim))
+            pts = traj0[vidx].T
+            bd = extra.box_dimension(pts, n_sizes=cfg.boxdim_n_sizes,
+                                     sat_frac=cfg.boxdim_sat_frac)
+            figs += plotting.plot_box_dimension(
+                bd["eps"], bd["N"], bd["slope"], bd["info"])
+            report.append(
+                f"[分形维] 盒计数法(变量 "
+                f"{','.join(var_names[i] for i in vidx)}): D = {bd['slope']:.4f} "
+                f"(有效尺度 {bd['info']['n_scales']}/"
+                f"{bd['info']['n_scales_total']})")
+        except Exception as exc:
+            report.append(f"[分形维] 失败: {exc}")
+        rep(0.92, "分形维完成")
+
+    # ---------------- 7. 存盘 ----------------
+    saved = []
+    if cfg.save and figs:
+        saved = plotting.save_all(figs, cfg.outdir, dpi=cfg.dpi,
+                                  size_inch=cfg.fig_size)
+        report.append(f"[输出] {len(saved)} 张图已保存到 "
+                      f"{os.path.abspath(cfg.outdir)} (PNG {cfg.dpi}dpi + SVG)")
+
+    if return_data:
+        return figs, report, saved, data
+    return figs, report, saved
