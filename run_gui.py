@@ -3488,13 +3488,13 @@ class App(tk.Tk):
                     figs = cont.branch_figures(res, pname)
                 except Exception:            # noqa: BLE001  出图失败不影响数值
                     pass
-                self.msgq.put(("contrun", text, "ok", figs))
+                self.msgq.put(("ocontrun", text, "ok", figs))
             except ValueError as exc:
-                self.msgq.put(("contrun", f"\n[错误] {exc}", "err", []))
+                self.msgq.put(("ocontrun", f"\n[错误] {exc}", "err", []))
             except RuntimeError as exc:
-                self.msgq.put(("contrun", "\n[已中止] " + str(exc), "abort", []))
+                self.msgq.put(("ocontrun", "\n[已中止] " + str(exc), "abort", []))
             except Exception as exc:          # noqa: BLE001
-                self.msgq.put(("contrun",
+                self.msgq.put(("ocontrun",
                                f"\n[错误] {type(exc).__name__}: {exc}",
                                "err", []))
 
@@ -4232,7 +4232,7 @@ class App(tk.Tk):
                 elif kind == "ocontrun":
                     _, text, status, figs = msg
                     self.ocont_btn.configure(state=tk.NORMAL)
-                    self._set_cont_result(text)
+                    self._set_ocont_result(text)
                     # 图件并入「分析结果」列表(同名先移除再追加)
                     if figs:
                         self._append_cx_figs(figs)
