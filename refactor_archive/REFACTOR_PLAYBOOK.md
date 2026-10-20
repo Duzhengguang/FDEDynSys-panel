@@ -643,6 +643,101 @@ self.worker.start()
 
 ---
 
+## 19. ⚠️ 坑 15：`_grid_row` 生成的控件名带 **`_var` / `_cb` 后缀**
+
+`_grid_row` 内部（`App` 的方法，被 4 页共用必须留 App）：
+
+```python
+def _grid_row(self, f, row, label, key, values, default, **kw):
+    var = tk.StringVar(master=self, value=default)
+    setattr(self, key + "_var", var)      # ← 变量名带 _var
+    cb = ttk.Combobox(..., textvariable=var)
+    setattr(self, key + "_cb", cb)        # ← 控件名带 _cb
+```
+
+所以 `_grid_row(f, 0, "数据源:", "cx_source", ...)` 产生的是
+`self.cx_source_var` 和 `self.cx_source_cb`，**不是** `self.cx_source`。
+
+**我一开始按 key 写测试，18 个控件全部 `hasattr = False`**，
+误以为「这些控件不存在」。实际 20 个都在（18 个 `_var` + 2 个 `_cb`）。
+
+**判定方法**（别猜，跑一下）：
+```python
+for k in keys:
+    for suf in ("_var", "_cb"):
+        if hasattr(app, k + suf):
+            print(k + suf)
+```
+
+**提取 key 必须用 AST**（正则跨不过多行调用）：
+```python
+for n in ast.walk(func):
+    if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "_grid_row"):
+        if len(n.args) >= 4 and isinstance(n.args[3], ast.Constant):
+            keys.append(n.args[3].value)   # ← 第 4 个位置参数才是 key
+```
+⚠️ `_grid_row` 的**其它位置参数里也有字符串**（标签、默认值、方向…），
+全量收集会混进 51 个无关字符串 —— **只取第 4 个位置参数**。
+
+---
+
+## 20. ⚠️ 坑 16：动态 `getattr(self, key + "_var")` 正则扫不到
+
+`_collect_complexity_config` 用动态方式取值：
+```python
+def num(key, default):
+    try:
+        return float(getattr(self, key + "_var").get())
+    except Exception:
+        return default
+...
+t_trans = num("cx_ttrans", 50.0)   # 9 个 key 全部这样取
+```
+
+正则 `self\.(cx_\w+)` **扫不到**这些（源码里根本没有 `self.cx_ttrans`）。
+
+**正解**：搬迁脚本里**显式改写**：
+```python
+# getattr(self, key + "_var")  ->  getattr(self.app, key + "_var")
+t, k = re.subn(r'getattr\(self,\s*(key\s*\+\s*"_var")',
+               r'getattr(self.app, \1', t)
+```
+且 `key` 列表要**从源码里提出来**（`num("xxx"` 模式）：
+```python
+re.findall(r'num\("([a-z_0-9]+)"', src)
+```
+
+---
+
+## 21. ⚠️ 坑 17：属性级依赖（`self.prog` / `self.system` 等）只能靠运行时
+
+`complexity` 页引用了 4 个 **App 的属性**：
+`self.prog`（全局进度条）/ `self.prog_lbl` / `self.system`（当前系统）
+/ `self.var_list`（变量名列表）。
+
+**静态检查全都通过**（它们在面板文件里就是合法的 `self.x`），
+只有**真调那个方法**才炸 `AttributeError`。
+
+**根治**：搬迁脚本的 `APP_ATTRS` 与 `APP_DEPS` 分开列，
+**每拆一个面板都要重新核准**（不要照抄上一版）：
+```python
+APP_DEPS  = ("_require_idle", "_set_running", "_log", "on_parse",
+             "_get_ic_list", "on_stop", "on_cx_extra_run")
+APP_ATTRS = ("var_list", "prog", "prog_lbl", "system")
+```
+
+**核准方法**（比逐个试快得多）：
+```python
+own  = set(re.findall(r"self\.([a-z_]\w*)\s*=", panel_src)) | base
+grid = set(re.findall(r"self\.app\.(cx_[a-z_0-9]+)", panel_src))
+refs = set(re.findall(r"\bself\.([a-z_]\w*)", panel_src))
+miss = sorted(r for r in refs - own - base - grid)
+# miss 里每一个都要判断: 是 App 的方法还是属性 -> 归入 APP_DEPS/APP_ATTRS
+```
+
+---
+
 ## 11. 提交信息模板
 
 ```
