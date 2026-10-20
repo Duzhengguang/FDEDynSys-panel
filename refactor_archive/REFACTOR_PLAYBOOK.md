@@ -499,6 +499,111 @@ README.md               插条目 + 把「（当前）」标记上移
 
 ---
 
+## 16. ⚠️ 坑 12：属性级依赖静态检查**查不出**（2026-10-20 dynsys60 亲历）
+
+`verify_no_name_collision` 覆盖三类：同名方法 / 失效方法调用 / 未导入名字。
+但**属性级的跨面板依赖**（面板里 `self.<App 的属性或方法>`）它**管不了** ——
+因为在面板文件里 `self._require_idle` 就是合法的 `self.x`，
+检查无从知道它其实该是 `self.app._require_idle`。
+
+**只能靠运行时**。dynsys60 拆 pyconsole 时静态检查全绿，
+真跑 GUI 逐个回调才炸出 3 处：
+
+| 漏改 | 触发 | 静态检查 |
+|---|---|---|
+| `self._require_idle` | 点「新建 py 文件」 | ✅ 通过 |
+| `self._set_running` | 运行脚本 | ✅ 通过 |
+| `self._example_dir`（惰性 import 只插了一个方法） | 点「保存 py 文件」 | ✅ 通过 |
+
+**根治：脚本里把 App 依赖分成两类显式列出**
+```python
+APP_DEPS  = ("on_stop", "_log", "_require_idle", "_set_running")  # 方法
+APP_ATTRS = ("nb",)                                                # 属性
+# msgq 走基类 self.put, 不改成 self.app.msgq
+```
+**每拆一个面板都要重新核准这两张表** —— 不要照抄上一版的。
+
+**验收必须包含「逐个回调真调一遍」**，不能只靠逐页切换：
+```python
+for nm, fn in [("_py_write", ...), ("file_new", ...), ("file_save", ...)]:
+    try:
+        fn(); app.update()
+    except Exception as e:
+        print(f"ERR {nm}: {e}")
+```
+
+---
+
+## 17. ⚠️ 坑 13：改名 / 惰性 import 的五个隐蔽失败（同一页连踩）
+
+### ① 改名后**整段 body** 都要改 `self.<旧名>`
+
+我最初只在「提取单个方法时」改该方法体内的引用，于是
+`build()` 里的 `command=self.py_run_all` 没改 →
+`AttributeError: 'PyConsolePanel' object has no attribute 'py_run_all'`。
+
+**正解**：提取完全部方法后，**对整段 body 统一扫一遍**：
+```python
+for name in MOVED:
+    new = RENAME.get(name)
+    if new:
+        parts = [(nm, nw, re.sub(rf"\bself\.{name}\b", f"self.{new}", t))
+                 for nm, nw, t in parts]
+```
+
+### ② 惰性 import 要放在 **docstring 之后**
+
+插在 `def` 行紧后面会把 docstring 挤到 import 之后 →
+`IndentationError: expected an indented block`。
+
+**正解：行号扫描 + 跳过 docstring**（不要用大正则，会回溯到超时）：
+```python
+DQ = ('"' * 3, "'" * 3)
+blines = body.split("\n")
+di = next(i for i, ln in enumerate(blines)
+          if ln.lstrip().startswith(f"def {want}("))
+j = di + 1
+while not blines[j].strip():
+    j += 1
+q = next((t for t in DQ if blines[j].lstrip().startswith(t)), None)
+if q:
+    if blines[j].count(q) >= 2:          # 单行 docstring
+        j += 1
+    else:
+        j += 1
+        while q not in blines[j]:
+            j += 1
+        j += 1
+```
+
+### ③ 惰性 import **每个用到它的方法都要插**
+
+`file_open` / `file_save` / `file_save_as` **三处**都用 `_example_dir`，
+只插第一个会 `NameError`。
+⇒ 遍历 `parts` 找出**所有**用到它的方法，逐个插。
+
+### ④ 菜单项那一行**不一定以 `command=` 结尾**
+
+可能带 `accelerator=` 等参数：
+```python
+m_py.add_command(label="新建 py 文件", accelerator="Ctrl+Alt+N",
+                 command=self.py_file_new)     # ← 右括号不在 command 后
+```
+按 `command=self.py_file_new)` 精确匹配会**得到 0 处**。
+**只替换 `command=self.<名>` 片段**，其余参数与右括号保留。
+
+### ⑤ 顺序：菜单项必须在群外引用改写**之前**
+
+否则 `command=self.py_file_new` 已被改成 `self.pyc.file_new`，锚点失效。
+⇒ 脚本步骤：**提取 → 填骨架 → 菜单项 → 群外引用改写 → 删除 → import**。
+
+### ⑥ 类级常量删除**不要并入上方注释**
+
+`PY_CODE_FONT` 上方是 `# === 通用计算页签 ===` **分节说明**，
+并进去会误伤。类级常量只删自己那两行。
+
+---
+
 ## 11. 提交信息模板
 
 ```
