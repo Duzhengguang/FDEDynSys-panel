@@ -63,6 +63,15 @@ class AnalysisPanel(Panel):
     #   本面板上 —— 由本页直接赋值创建:
     #               pc_color / bf_color / bf_marker2 / bf_color2 / bf_size2
     # ------------------------------------------------------------------
+    def run(self):
+        """「开始分析」: 只跑本页勾选的项目, 不掺「扩展分析」页的 4 项。
+
+        实际编排在 App.on_analysis_run(收窄 cfg 后走 App._start_worker,
+        与旧的全局「运行分析」共用同一条后台线程/进度/日志/图件管道)。
+        这里只做「属于本页的」薄转发, 保持面板可独立测试。
+        """
+        self.app.on_analysis_run()
+
     def scatter_style(self):
         """返回散点图(庞加莱/分岔)的点型/颜色/大小, 共 9 项"""
         def num(var, default):
@@ -113,6 +122,28 @@ class AnalysisPanel(Panel):
     def build(self, nb):
         f = ttk.Frame(nb, padding=8)
         nb.add(f, text="基础性分析")
+
+        # ---------- 本页专属 运行/停止(只跑本页勾选的分析项目) ----------
+        # 与旧的全局「运行分析」同一套机制(令牌/进度/日志/图件列表),
+        # 但运行范围收窄到本页 6 项, 不掺「扩展分析」页的 4 项。
+        arow = ttk.Frame(f)
+        arow.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(arow, text="本页分析:", foreground="#666").pack(side=tk.LEFT,
+                                                                  pady=4)
+        self.ana_run_btn = tk.Button(
+            arow, text="开始分析", command=self.run,
+            bg=self.app.RUN_BG, fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=14, pady=5, relief=tk.RAISED, cursor="hand2",
+            disabledforeground="white")
+        self.ana_run_btn.pack(side=tk.RIGHT)
+        self.ana_stop_btn = tk.Button(
+            arow, text="停止分析", command=self.app.on_stop,
+            bg="#9aa0a6", fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=10, pady=5, relief=tk.RAISED, cursor="hand2",
+            state=tk.DISABLED, disabledforeground="white")
+        self.ana_stop_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
         # ---------- 分析项目: 左列快速项 / 右列慢速项 ----------
         box = ttk.LabelFrame(f, text="分析项目")

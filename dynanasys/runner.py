@@ -23,6 +23,16 @@ _POINT_LETTERS = "PQRSTUVWXYZ"
 _ALL_WORDS = {"", "all", "*", "全部", "所有"}
 
 
+def _is_cancel(exc):
+    """判断异常是否「用户中止」—— 这类异常必须放行, 不能被各分节的
+    `except Exception` 吞成「[XXX] 失败」, 否则点「停止」后日志显示失败、
+    整体运行还走完「完成」流程, 用户以为没停掉。
+
+    CancelToken.check() 抛的是 RuntimeError("已由用户中止")。
+    """
+    return isinstance(exc, RuntimeError) and "中止" in str(exc)
+
+
 def _point_label(idx, ic, dim, italic=True):
     """第 idx 条轨迹的初值符号标签, 形如 P(0.95,0.95,0)
 
@@ -518,6 +528,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
         else:
             eqs = engine.equilibria(system)
     except Exception as exc:
+        if _is_cancel(exc):
+            raise
         eqs = []
         report.append(f"[平衡点] 求解失败: {exc}")
     if eqs and is_frac:
@@ -661,6 +673,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                             "请降低截面值或更换变量")
                 report.append("    请改换截面变量/截面值, 或延长采样时间")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[庞加莱截面] 失败: {exc}")
         rep(0.35, "庞加莱截面完成")
 
@@ -694,6 +708,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                         xs, ys, r"\alpha", info["record"], view=cfg.bf_view,
                         **scatter_kw("bf"))
             except Exception as exc:
+                if _is_cancel(exc):
+                    raise
                 report.append(f"[α 分岔图] 失败: {exc}")
             rep(0.75, "α 分岔图完成")
         elif not system.param_names:
@@ -778,6 +794,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                                       f"扫描与采样仍跑满全区间): {'; '.join(_rng)}")
 
             except Exception as exc:
+                if _is_cancel(exc):
+                    raise
                 report.append(f"[分岔图] 失败: {exc}")
         rep(0.75, "分岔图完成")
 
@@ -817,6 +835,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 figs += plotting.plot_lyapunov(
                     pvals, le, cfg.le_param or system.param_names[0])
             except Exception as exc:
+                if _is_cancel(exc):
+                    raise
                 report.append(f"[Lyapunov 谱] 失败: {exc}")
         rep(0.95, "Lyapunov 谱完成")
 
@@ -854,6 +874,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                               + ", ".join(f"{fp:.4f} Hz" for fp in fpk)
                               + f" (df={sp['info']['df']:.4g} Hz)")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[功率谱] 失败: {exc}")
         rep(0.80, "功率谱完成")
 
@@ -878,6 +900,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                           f"标签外(非平衡点吸引)像元 {cnt[-1] if cnt else 0}, "
                           f"失衡/发散 {b['info']['n_fail']}")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[吸引子盆] 失败: {exc}")
         rep(0.85, "吸引子盆完成")
 
@@ -907,6 +931,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 if cfg.scan_metric == "le1" and "n_chaos" in sp["info"]:
                     report.append(f"    λ₁>0(混沌)参数点: {sp['info']['n_chaos']}")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[双参数扫描] 失败: {exc}")
         rep(0.90, "双参数扫描完成")
 
@@ -931,6 +957,8 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
                 f"(有效尺度 {bd['info']['n_scales']}/"
                 f"{bd['info']['n_scales_total']})")
         except Exception as exc:
+            if _is_cancel(exc):
+                raise
             report.append(f"[分形维] 失败: {exc}")
         rep(0.92, "分形维完成")
 

@@ -140,14 +140,6 @@ class App(tk.Tk):
     SAVE_MODEL_BG = "#bf6a00"  # 「模型 ▾」菜单按钮: 琥珀色(与运行绿/图片蓝区分)
     FILE_ENTRY_MARK = "〔文件〕 "  # 打开系统文件后在预设下拉框中显示的条目前缀
 
-    def _make_run_button(self, parent):
-        """醒目的绿色主按钮(ttk 在 Windows 主题下无法改背景, 故用 tk.Button)"""
-        return tk.Button(parent, text="▶  运行分析", command=self.on_run,
-                         bg=self.RUN_BG, fg="white",
-                         font=("Microsoft YaHei", 11, "bold"),
-                         padx=14, pady=5, relief=tk.RAISED,
-                         cursor="hand2", disabledforeground="white")
-
     def _make_save_button(self, parent):
         """保存所有图片按钮: 蓝色, 仅在已有图时可用"""
         return tk.Button(parent, text="保存所有图片", command=self.on_save_all,
@@ -182,15 +174,22 @@ class App(tk.Tk):
             menu.grab_release()
 
     def _set_running(self, running):
-        """计算中禁用运行按钮、启用停止按钮"""
+        """计算中禁用各页签的「开始」按钮、启用「停止」按钮"""
         state = tk.DISABLED if running else tk.NORMAL
-        if getattr(self, "run_btn_top", None) is not None:
-            self.run_btn_top.configure(state=state,
-                                       bg=self.RUN_BG_OFF if running else self.RUN_BG)
-        if getattr(self, "stop_btn", None) is not None:
-            self.stop_btn.configure(
-                state=tk.NORMAL if running else tk.DISABLED,
-                bg="#b03030" if running else "#9aa0a6")
+        # 按钮归各面板所有: 基础性分析(AnalysisPanel) / 扩展分析(ExtPanel)
+        for owner, run_bn, stop_bn in (("analysis", "ana_run_btn",
+                                        "ana_stop_btn"),
+                                       ("ext", "ext_run_btn",
+                                        "ext_stop_btn")):
+            p = getattr(self, owner, None)
+            rb = getattr(p, run_bn, None) if p is not None else None
+            if rb is not None:
+                rb.configure(state=state,
+                             bg=self.RUN_BG_OFF if running else self.RUN_BG)
+            sb = getattr(p, stop_bn, None) if p is not None else None
+            if sb is not None:
+                sb.configure(state=tk.NORMAL if running else tk.DISABLED,
+                             bg="#b03030" if running else "#9aa0a6")
         self._update_save_btn_state()
 
     def _build_layout(self):
@@ -206,16 +205,9 @@ class App(tk.Tk):
         ttk.Button(top, text="载入", command=self.load_preset).pack(side=tk.LEFT)
         self.state_lbl = ttk.Label(top, text="未载入", foreground="#a00")
         self.state_lbl.pack(side=tk.LEFT, padx=14)
-        # 顶部醒目的运行按钮 + 停止按钮
-        self.run_btn_top = self._make_run_button(top)
-        self.run_btn_top.pack(side=tk.LEFT, padx=10)
-        self.stop_btn = tk.Button(top, text="停 止", command=self.on_stop,
-                                  bg="#b03030", fg="white",
-                                  font=("Microsoft YaHei", 11, "bold"),
-                                  padx=10, pady=5, relief=tk.RAISED,
-                                  cursor="hand2", state=tk.DISABLED,
-                                  disabledforeground="white")
-        self.stop_btn.pack(side=tk.LEFT, padx=(0, 6))
+        # 运行/停止入口已模块化: 各分析页签各自带「开始/停止」按钮
+        # (基础性分析/扩展分析/周期性分析/复杂性分析/余维分岔/同宿检测/通用计算),
+        # 顶部不再放全局运行按钮; 「作图」菜单保留「全部分析(按勾选项)」。
         # ---------------- 图片菜单: 保存所有图片 / 另存当前图 / 打开输出目录 ----------------
         self.img_menu = tk.Menu(self, tearoff=0, font=("Microsoft YaHei", 10))
         self.img_menu.add_command(label="保存所有图片", command=self.on_save_all)
@@ -1636,8 +1628,35 @@ class App(tk.Tk):
     # ==================================================================
     # 运行
     # ==================================================================
+    # ==================================================================
+    # 运行
+    # ==================================================================
+    def _start_worker(self, cfg, logmsg):
+        """后台线程启动的公共尾部(令牌/清空/状态/日志/起线程)
+
+        各页签自己的「开始分析/开始扫描」按钮与「作图」菜单的
+        「全部分析(按勾选项)」都走这里, 保证进度条、日志、图件列表、
+        停止令牌的行为完全一致。
+        """
+        self.token = CancelToken()
+        self.token.set_progress_cb(lambda frac, msg: self.msgq.put(
+            ("progress", frac, msg)))
+        self.figs = []
+        self.saved_paths = []
+        self.fig_list.delete(0, tk.END)
+        self._set_running(True)
+        self.prog["value"] = 0
+        self._log("=" * 60)
+        self._log(logmsg)
+
+        self.worker = threading.Thread(target=self._worker, args=(cfg,),
+                                       daemon=True)
+        self.worker.start()
+
     def on_run(self):
-        if self.worker is not None and self.worker.is_alive():
+        """全部分析(按各页签勾选项) —— 现由「作图」菜单进入;
+        各页签另有自己的开始/停止按钮, 只跑本页勾选项。"""
+        if not self._require_idle():
             return
         system = self.on_parse()
         if system is None:
@@ -1655,20 +1674,66 @@ class App(tk.Tk):
             messagebox.showwarning("提示", "请至少勾选一项分析")
             return
 
-        self.token = CancelToken()
-        self.token.set_progress_cb(lambda frac, msg: self.msgq.put(
-            ("progress", frac, msg)))
-        self.figs = []
-        self.saved_paths = []
-        self.fig_list.delete(0, tk.END)
-        self._set_running(True)
-        self.prog["value"] = 0
-        self._log("=" * 60)
-        self._log("开始分析 …")
+        self._start_worker(cfg, "开始分析 …")
 
-        self.worker = threading.Thread(target=self._worker, args=(cfg,),
-                                       daemon=True)
-        self.worker.start()
+    def on_analysis_run(self):
+        """「基础性分析」页专属运行(面板 gui_analysis.AnalysisPanel 调它)
+
+        只跑本页勾选的项目: 时序图 / 相平面图 / 三维相图 / 庞加莱截面 /
+        分岔图 / Lyapunov 指数谱; 不掺入「扩展分析」页的 4 项。
+        只改 cfg 不动界面勾选。
+        """
+        if not self._require_idle():
+            return
+        system = self.on_parse()
+        if system is None:
+            return
+        try:
+            cfg = self._collect_config()
+        except ValueError as exc:
+            messagebox.showerror("设置错误", str(exc))
+            return
+        cfg.do_power = False
+        cfg.do_basin = False
+        cfg.do_scan2d = False
+        cfg.do_boxdim = False
+
+        if not (cfg.do_time or cfg.do_phase2d or cfg.do_phase3d or
+                cfg.do_poincare or cfg.do_bifurcation or cfg.do_lyapunov):
+            messagebox.showwarning("提示", "请至少勾选一项分析项目")
+            return
+
+        self._start_worker(cfg, "[基础性分析] 开始分析 …")
+
+    def on_ext_run(self):
+        """「扩展分析」页专属运行(面板 gui_ext.ExtPanel 调它)
+
+        只跑本页勾选的项目: 功率谱 / 分形维 / 吸引子盆 / 双参数扫描;
+        不掺入「基础性分析」页的 6 项。
+        """
+        if not self._require_idle():
+            return
+        system = self.on_parse()
+        if system is None:
+            return
+        try:
+            cfg = self._collect_config()
+        except ValueError as exc:
+            messagebox.showerror("设置错误", str(exc))
+            return
+        cfg.do_time = False
+        cfg.do_phase2d = False
+        cfg.do_phase3d = False
+        cfg.do_poincare = False
+        cfg.do_bifurcation = False
+        cfg.do_lyapunov = False
+
+        if not (cfg.do_power or cfg.do_basin or cfg.do_scan2d or
+                cfg.do_boxdim):
+            messagebox.showwarning("提示", "请至少勾选一项扩展分析")
+            return
+
+        self._start_worker(cfg, "[扩展分析] 开始扫描 …")
 
     def _worker(self, cfg):
         try:

@@ -48,6 +48,14 @@ class ExtPanel(Panel):
         self.build(parent)
 
     # ------------------------------------------------------------------
+    def run(self):
+        """「开始扫描」: 只跑本页勾选的项目, 不掺「基础性分析」页的 6 项。
+
+        实际编排在 App.on_ext_run(收窄 cfg 后走 App._start_worker)。
+        """
+        self.app.on_ext_run()
+
+    # ------------------------------------------------------------------
     # 样式出口: 本页 2 个色区颜色只由本页提供, App 的 _collect_style
     # 不再直接摸本页控件 —— 跨面板接缝从「读控件」降为「调方法」。
     # ------------------------------------------------------------------
@@ -71,10 +79,27 @@ class ExtPanel(Panel):
         from dynanasys import plotting as _pl
         f = ttk.Frame(nb, padding=8)
         nb.add(f, text="扩展分析")
-        ttk.Label(f,
+        hrow = ttk.Frame(f)
+        hrow.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(hrow,
                   text="扩展诊断: 功率谱 / 吸引子盆 / 双参数扫描 / 分形维。"
-                        "勾选后随『运行分析』一起计算, 也可在计算菜单单独运行。",
-                  foreground="#555").pack(anchor=tk.W, pady=(0, 6))
+                       "勾选后点右上角「开始扫描」只算本页项目, "
+                       "也可在作图菜单单独运行某一项。",
+                  foreground="#555").pack(side=tk.LEFT, anchor=tk.W)
+        self.ext_run_btn = tk.Button(
+            hrow, text="开始扫描", command=self.run,
+            bg=self.app.RUN_BG, fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=14, pady=5, relief=tk.RAISED, cursor="hand2",
+            disabledforeground="white")
+        self.ext_run_btn.pack(side=tk.RIGHT)
+        self.ext_stop_btn = tk.Button(
+            hrow, text="停止扫描", command=self.app.on_stop,
+            bg="#9aa0a6", fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=10, pady=5, relief=tk.RAISED, cursor="hand2",
+            state=tk.DISABLED, disabledforeground="white")
+        self.ext_stop_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
         # ---- 左右两列 ----
         col_l = ttk.Frame(f)
