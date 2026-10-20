@@ -738,6 +738,101 @@ miss = sorted(r for r in refs - own - base - grid)
 
 ---
 
+## 22. ⚠️ 坑 18：`num(var.get, default)` —— **静默失效**（最隐蔽的一类）
+
+我写样式出口时这样取数值：
+```python
+def num(var, default):
+    try:
+        return float(var.get())
+    except Exception:
+        return default
+...
+"pc_size": num(a.pc_size_var.get, None),      # ❌ 传的是 .get 方法
+```
+
+`num` 收的是**变量对象**（内部调 `.get()`），我却传了 `.get` **方法本身** ⇒
+`float(<bound method>)` 抛 `TypeError` ⇒ 被 `except` 吞掉 ⇒ **返回 None**。
+
+**症状**：不崩、不报、界面正常，只是**尺寸类样式永远读不到值**
+（`pc_size` / `bf_size` / `bf_size2` 全是 None）。
+回填也「成功」（变量里确实写进了 "3.5"），但**读出来还是 None** ——
+所以只看「回填后变量有值」会误判为通过。
+
+**正解**：
+```python
+"pc_size": num(a.pc_size_var, None),          # ✅ 传变量对象
+```
+
+**这类错的通用判据**：**静默失效**（有 try/except 兜底）比崩溃更危险 ——
+崩溃会告诉你，静默失效只会让结果悄悄变错。
+凡是 `try: ... except: return default` 的取值，
+**必须单独写一条断言确认它真能取到值**（本例：
+`check("回填后 9 项全部一致", not bad, ...)`，逐项比而不是只比数量）。
+
+**两种 num 写法别混**：
+```python
+num(self.bf_size2_var.get, None)   # App 原码: num 收**方法**
+num(self.bf_size2_var, None)       # 我写的: num 收**对象**
+```
+搬迁时若原码用前者、面板里用后者，**要么统一、要么别混**。
+（`app._collect_style` 里原码就是 `num(self.pc_size_var.get, None)` 形式。）
+
+---
+
+## 23. ⚠️ 坑 19：模块级常量**可能跨多行**
+
+```python
+DEFAULT_OUTDIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output")
+```
+
+按行匹配 `ln.startswith("DEFAULT_OUTDIR = ")` 只取到**第一行**，
+写进面板后是 `DEFAULT_OUTDIR = os.path.join(` —— **语法错误**。
+
+**正解：用 AST 提取整段**
+```python
+for node in ast.parse(src).body:
+    if isinstance(node, ast.Assign):
+        for t in node.targets:
+            if isinstance(t, ast.Name) and t.id in MODULE_CONSTS:
+                text = "\n".join(src.split("\n")[node.lineno-1:node.end_lineno])
+                kill.update(range(node.lineno-1, node.end_lineno))
+```
+
+**搬走常量后还要改 App 侧的引用**（第四类检测会抓出）：
+```python
+# App 侧
+init = ... or DEFAULT_OUTDIR         →  or self.analysis.DEFAULT_OUTDIR
+```
+⇒ 面板里把常量同时做成**类属性**，外部才能访问：
+```python
+class AnalysisPanel(Panel):
+    DEFAULT_OUTDIR = DEFAULT_OUTDIR      # 模块级常量 -> 类属性
+```
+
+---
+
+## 24. ⚠️ 坑 20：把「前置改动」写进搬迁脚本
+
+有些页面需要**先**在 App 侧改一处（把跨面板读取改成走样式出口），
+**然后**才能搬。若前置改动是手工做的，`git checkout` 回滚会把它冲掉，
+重跑脚本后又要手工补一遍 —— 上午 ext 那次因此重做了一遍。
+
+**正解**：把前置改动写成脚本里的**第 ⓪ 步**（带锚点校验）：
+```python
+_pre = [ (原文本, 新文本), ... ]
+for _o, _n in _pre:
+    if _n in src:
+        continue          # 已应用
+    if _o not in src:
+        print("X 前置锚点未找到"); return 1
+    src = src.replace(_o, _n, 1)
+```
+⇒ 「回滚 → 重跑脚本」一次到位。
+
+---
+
 ## 11. 提交信息模板
 
 ```
