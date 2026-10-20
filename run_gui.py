@@ -48,6 +48,7 @@ from dynanasys import complexity as _cx            # v2.6 复杂性分析
 from dynanasys.runner import export_trajectory_csv, export_poincare_csv, \
     export_lyapunov_csv
 from dynanasys.engine import CancelToken
+from dynanasys.gui_analysis import AnalysisPanel      # 基础性分析页
 from dynanasys.gui_ext import ExtPanel            # 扩展分析页
 from dynanasys.gui_complexity import ComplexityPanel      # 复杂性分析页
 from dynanasys.gui_homo import HomoPanel           # 同宿/异宿轨检测页
@@ -59,8 +60,6 @@ APP_NAME = "DynAnaSys"          # 正式名称 (Dynamic Analysis System)
 # 版本号单一来源: 直接取包内 __version__, 避免两处各改一次而不同步
 from dynanasys import __version__ as APP_VERSION
 
-DEFAULT_OUTDIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output")
 
 
 def _example_dir():
@@ -267,7 +266,7 @@ class App(tk.Tk):
         nb.pack(fill=tk.BOTH, expand=True)
         self.nb = nb                    # 供菜单切换页签使用
         self.sys = SystemPanel(self, nb)
-        self._build_analysis_tab(nb)
+        self.analysis = AnalysisPanel(self, nb)
         self._build_basic_tab(nb)        # 稳定性分析页 (v2.4.2 新增, 位于「基础性分析」之后)
         self._build_bifurcation_tab(nb)  # 周期性分析页 (v2.5.0 新增, 位于「稳定性分析」之后)
         self.ext = ExtPanel(self, nb)
@@ -291,191 +290,6 @@ class App(tk.Tk):
 
 
        
-    # ------------------------------------------------------------------
-    def _build_analysis_tab(self, nb):
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="基础性分析")
-
-        # ---------- 分析项目: 左列快速项 / 右列慢速项 ----------
-        box = ttk.LabelFrame(f, text="分析项目")
-        box.pack(fill=tk.X)
-        self.do_time = tk.BooleanVar(value=True)
-        self.do_phase2d = tk.BooleanVar(value=True)
-        self.do_phase3d = tk.BooleanVar(value=True)
-        self.do_poincare = tk.BooleanVar(value=False)
-        self.do_bifurcation = tk.BooleanVar(value=False)
-        self.do_lyapunov = tk.BooleanVar(value=False)
-        fast = [("时序图 x(t)/y(t)/z(t)", self.do_time),
-                ("相平面图 xy/xz/yz", self.do_phase2d),
-                ("三维相图", self.do_phase3d)]
-        slow = [("庞加莱截面 (快速)", self.do_poincare),
-                ("分岔图 (参数扫描, 较慢)", self.do_bifurcation),
-                ("Lyapunov 指数谱 (参数扫描, 最慢)", self.do_lyapunov)]
-        self.cb_fast = []
-        for r in range(3):
-            cb = ttk.Checkbutton(box, text=fast[r][0], variable=fast[r][1])
-            cb.grid(row=r + 1, column=0, sticky=tk.W, padx=(0, 14))
-            self.cb_fast.append(cb)
-            ttk.Checkbutton(box, text=slow[r][0],
-                            variable=slow[r][1]).grid(row=r + 1, column=1,
-                                                      sticky=tk.W)
-        # ---------- 自动保存图片 (移入分析项目, 默认关闭) ----------
-        self.save_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(box, text="运行后自动保存图片（PNG + SVG，存到下方「输出」目录）",
-                        variable=self.save_var).grid(
-            row=0, column=0, columnspan=2, sticky=tk.W, pady=(0, 4))
-
-        # ---------- 三维相图投影选择 (留空 = 全部三三组合) ----------
-        spec_row = ttk.Frame(f)
-        spec_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Label(spec_row,
-                  text="三维投影 (留空=全部):").pack(side=tk.LEFT)
-        self.phase3d_spec_var = tk.StringVar(value="")
-        ttk.Entry(spec_row, textvariable=self.phase3d_spec_var,
-                  width=26).pack(side=tk.LEFT, padx=(6, 8))
-        ttk.Label(spec_row, foreground="#666",
-                  text="例: x,y,z; x,y,w  (4 维可任选组合)").pack(side=tk.LEFT)
-
-        # ---------- 相图/三维相图 坐标轴范围策略 ----------
-        # 默认"各自自适应": 每个投影图按自己的数据范围定标, 曲线饱满、
-        # 细节清晰。共享同一尺度会使细长投影(退化吸引子)被压成一条线。
-        ax_row = ttk.Frame(f)
-        ax_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Label(ax_row, text="投影图坐标轴:").pack(side=tk.LEFT)
-        self.share_limits_var = tk.StringVar(value="各自自适应")
-        cb = ttk.Combobox(ax_row, textvariable=self.share_limits_var, width=12,
-                          state="readonly",
-                          values=["各自自适应", "same", "per_var"],
-                          )
-        cb.pack(side=tk.LEFT, padx=(6, 8))
-        # 提示独占一行(换行显示), 不与下拉框挤在同一行
-        ttk.Label(f, foreground="#666",
-                  text="各自自适应=每图按自身数据充满(默认); "
-                       "same=所有投影同一尺度(便于对比); "
-                       "per_var=按变量定标").pack(anchor=tk.W, pady=(2, 0))
-
-        # ---------- 主体两栏: 左=庞加莱·Lyapunov·输出 / 右=分岔·LE定点 ----------
-        body = ttk.Frame(f)
-        body.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
-        leftcol = ttk.Frame(body)
-        leftcol.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, anchor=tk.N)
-        rightcol = ttk.Frame(body)
-        rightcol.pack(side=tk.LEFT, fill=tk.Y, anchor=tk.N, padx=(12, 0))
-
-        # ---------- 庞加莱 (左栏, 原位) ----------
-        pf = ttk.LabelFrame(leftcol, text="庞加莱截面")
-        pf.pack(fill=tk.X)
-        self._grid_row(pf, 0, "截面变量:", "pc_plane",
-                       ["z", "y", "x", "0", "1", "2"], "z", width=8)
-        self._grid_row(pf, 1, "截面值:", "pc_val", None, "0.0", width=8)
-        self._grid_row(pf, 2, "穿越方向:", "pc_dir",
-                       ["up", "down", "both"], "up", width=8)
-        self._grid_row(pf, 3, "记录变量:", "pc_rec",
-                       ["x", "y", "z", "0", "1", "2"], "x", width=8)
-        self._grid_row(pf, 4, "瞬态/采样时长:", "pc_trans", None, "100", width=8,
-                       second_label="", second_key="pc_win", second_default="300")
-        self._grid_row(pf, 5, "步长 dt:", "pc_dt", None, "0.005", width=8)
-        self._grid_row(pf, 6, "显示方式:", "pc_mode",
-                       ["返回映射", "x-y散点"], "返回映射", width=10)
-        # 散点样式: 点型/颜色/大小 (默认与内置值一致, 出图不变)
-        from dynanasys import plotting as _pl
-        self._grid_row(pf, 7, "点型:", "pc_marker",
-                       list(_pl.SCATTER_MARKERS), "点", width=10)
-        ttk.Label(pf, text="颜色:").grid(row=8, column=0, sticky=tk.W, pady=2)
-        self.pc_color_var = tk.StringVar(value="黑")   # 留空 = 跟随配色方案
-        ttk.Combobox(pf, textvariable=self.pc_color_var, width=8,
-                     values=_pl.COMMON_COLORS).grid(row=8, column=1,
-                                                    sticky=tk.W)
-        self._grid_row(pf, 9, "大小:", "pc_size", None, "", width=8)
-        ttk.Label(pf, text="(颜色留空=跟随配色方案, 大小留空=内置默认)",
-                  foreground="#666").grid(row=10, column=0, columnspan=2,
-                                          sticky=tk.W, pady=(2, 0))
-
-        # ---------- 分岔 (右栏) ----------
-        bf = ttk.LabelFrame(rightcol, text="分岔图")
-        bf.pack(fill=tk.X)
-        self._grid_row(bf, 0, "扫描参数:", "bf_param", [], "", width=10)
-        self._grid_row(bf, 1, "范围:", "bf_start", None, "0", width=8,
-                       second_label="到", second_key="bf_end", second_default="6")
-        self._grid_row(bf, 2, "步数:", "bf_steps", None, "200", width=8)
-        self._grid_row(bf, 3, "采样方法:", "bf_method",
-                       ["poincare", "max"], "poincare", width=10)
-        self._grid_row(bf, 4, "初值模式:", "bf_mode",
-                       ["fixed", "continuation"], "fixed", width=14)
-        self._grid_row(bf, 5, "瞬态/采样时长:", "bf_trans", None, "100", width=8,
-                       second_label="", second_key="bf_win", second_default="200")
-        self._grid_row(bf, 6, "步长 dt:", "bf_dt", None, "0.01", width=8)
-        # 散点样式: 点型/颜色/大小 (默认与内置值一致, 出图不变)
-        self._grid_row(bf, 7, "点型:", "bf_marker",
-                       list(_pl.SCATTER_MARKERS), "圆圈", width=10)
-        ttk.Label(bf, text="颜色:").grid(row=8, column=0, sticky=tk.W, pady=2)
-        self.bf_color_var = tk.StringVar(value="黑")   # 留空 = 跟随配色方案
-        ttk.Combobox(bf, textvariable=self.bf_color_var, width=8,
-                     values=_pl.COMMON_COLORS).grid(row=8, column=1,
-                                                    sticky=tk.W)
-        self._grid_row(bf, 9, "大小:", "bf_size", None, "", width=8)
-        # 初值点2 的散点样式 (v2.6.3 新增): 只作用于多初值时的第 2 组曲线,
-        # 且仅手动填写(非空)时生效; 三项都留空 = 沿用初值点1/内置默认
-        ttk.Label(bf, text="点型2:").grid(row=7, column=2, sticky=tk.W,
-                                          padx=(10, 0), pady=2)
-        self.bf_marker2_var = tk.StringVar(value="")   # 留空 = 同初值点1
-        ttk.Combobox(bf, textvariable=self.bf_marker2_var, width=10,
-                     values=list(_pl.SCATTER_MARKERS)).grid(
-            row=7, column=3, sticky=tk.W)
-        ttk.Label(bf, text="颜色2:").grid(row=8, column=2, sticky=tk.W,
-                                          padx=(10, 0), pady=2)
-        self.bf_color2_var = tk.StringVar(value="")    # 留空 = 跟随配色方案
-        ttk.Combobox(bf, textvariable=self.bf_color2_var, width=10,
-                     values=_pl.COMMON_COLORS).grid(row=8, column=3,
-                                                    sticky=tk.W)
-        ttk.Label(bf, text="大小2:").grid(row=9, column=2, sticky=tk.W,
-                                          padx=(10, 0), pady=2)
-        self.bf_size2_var = tk.StringVar(value="")     # 留空 = 内置默认
-        ttk.Entry(bf, textvariable=self.bf_size2_var, width=8).grid(
-            row=9, column=3, sticky=tk.W)
-        # 显示范围(与功率谱的频率/幅值范围同一套做法):
-        # 只裁坐标轴, 扫描与采样照旧跑满全区间 —— 一次计算可反复出不同段位的图
-        self._grid_row(bf, 10, "参数轴显示范围:", "bf_xrange", None, "", width=14)
-        self._grid_row(bf, 11, "记录量显示范围:", "bf_yrange", None, "", width=14)
-        # 提示标签限定换行宽度: 否则长文本以 columnspan=4 横跨网格,
-        # 会把中间/右侧列撑开, 版面松散不紧凑
-        ttk.Label(bf, foreground="#666", wraplength=400,
-                  text="多初值:「初值」框写多行时, 每行各扫一遍全区间并叠加成一张图; "
-                       "曲线重合=同一吸引子, 分裂=存在多个吸引子; "
-                       "点型2/颜色2/大小2 只作用于第 2 行初值(留空=沿用第 1 组)").grid(
-            row=12, column=0, columnspan=4, sticky=tk.W)
-        ttk.Label(bf, foreground="#666", wraplength=400,
-                  text="显示范围形如 起,止(如 2,3); 留空=自适应。它只裁坐标轴, "
-                       "扫描与采样仍跑满全区间, 不影响任何数据点").grid(
-            row=13, column=0, columnspan=4, sticky=tk.W)
-
-        # ---------- Lyapunov (左栏, 庞加莱下方) ----------
-        lf = ttk.LabelFrame(leftcol, text="Lyapunov 指数谱")
-        lf.pack(fill=tk.X, pady=(8, 0))
-        self._grid_row(lf, 0, "扫描参数:", "le_param", [], "", width=10)
-        self._grid_row(lf, 1, "范围:", "le_start", None, "0.5", width=8,
-                       second_label="到", second_key="le_end", second_default="4")
-        self._grid_row(lf, 2, "步数:", "le_steps", None, "60", width=8)
-        self._grid_row(lf, 3, "瞬态:", "le_trans", None, "50", width=8,
-                       second_label="采样时长", second_key="le_win",
-                       second_default="300")
-        self._grid_row(lf, 4, "步长 dt:", "le_dt", None, "0.005", width=8)
-        ttk.Label(lf, text="提示: 步数×采样时长/dt 决定耗时; 先用小步数试跑。",
-                  foreground="#666").grid(row=5, column=0, columnspan=5,
-                                          sticky=tk.W, pady=(2, 0))
-
-        # ---------- 输出 (移入右栏, 接在「分岔图」下方, 即原 Lyapunov 块位置) ----------
-        of = ttk.LabelFrame(rightcol, text="输出")
-        of.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(of, text="目录:").grid(row=0, column=0, sticky=tk.W)
-        self.outdir_var = tk.StringVar(value=DEFAULT_OUTDIR)
-        ttk.Entry(of, textvariable=self.outdir_var, width=30).grid(
-            row=0, column=1, columnspan=3, sticky=tk.W)
-        ttk.Button(of, text="选择…", command=self.on_pick_outdir).grid(
-            row=0, column=4, sticky=tk.W)
-        ttk.Label(of, text="(导出图片的 长度/宽度/DPI 在「系统定义」页底部设置)",
-                  foreground="#666").grid(row=1, column=0, columnspan=5,
-                                          sticky=tk.W, pady=4)
 
     def _grid_row(self, parent, row, label, key, values, default, width=10,
                   second_label=None, second_key=None, second_default=None,
@@ -1437,16 +1251,18 @@ class App(tk.Tk):
         st.axes_linewidth = num(self.style_axes_lw_var.get, st.axes_linewidth)
 
         # 散点图(庞加莱/分岔)的点型/颜色/大小; 大小空/非法 -> None(内置默认)
-        st.pc_marker = self.pc_marker_var.get().strip() or "点"
-        st.pc_color = self.pc_color_var.get().strip()   # 空=跟随配色方案
-        st.pc_size = num(self.pc_size_var.get, None)
-        st.bf_marker = self.bf_marker_var.get().strip() or "圆圈"
-        st.bf_color = self.bf_color_var.get().strip()
-        st.bf_size = num(self.bf_size_var.get, None)
+        # 由基础性分析页自己提供 —— App 不再直接摸那边的控件
+        _sc = self.analysis.scatter_style()
+        st.pc_marker = _sc["pc_marker"]
+        st.pc_color = _sc["pc_color"]        # 空=跟随配色方案
+        st.pc_size = _sc["pc_size"]
+        st.bf_marker = _sc["bf_marker"]
+        st.bf_color = _sc["bf_color"]
+        st.bf_size = _sc["bf_size"]
         # 分岔图·初值点2 (v2.6.3): 留空 = 沿用初值点1/内置默认
-        st.bf_marker2 = self.bf_marker2_var.get().strip()
-        st.bf_color2 = self.bf_color2_var.get().strip()
-        st.bf_size2 = num(self.bf_size2_var.get, None)
+        st.bf_marker2 = _sc["bf_marker2"]
+        st.bf_color2 = _sc["bf_color2"]
+        st.bf_size2 = _sc["bf_size2"]
         # 参数平面负/正两块色区的颜色 (v1.5.2): 留空 = 内置色标
         # 由扩展分析页自己提供 —— App 不再直接摸那边的控件
         st.pl_neg_color, st.pl_pos_color = self.ext.pl_colors()
@@ -1496,19 +1312,16 @@ class App(tk.Tk):
         self.style_line_width_var.set(str(st.line_width))
         self.style_axes_lw_var.set(str(st.axes_linewidth))
         # 散点图(庞加莱/分岔)的点型/颜色/大小
-        self.pc_marker_var.set(getattr(st, "pc_marker", "点"))
-        self.pc_color_var.set(getattr(st, "pc_color", "黑") or "")
-        _pc_sz = getattr(st, "pc_size", None)
-        self.pc_size_var.set("" if _pc_sz is None else f"{_pc_sz:g}")
-        self.bf_marker_var.set(getattr(st, "bf_marker", "圆圈"))
-        self.bf_color_var.set(getattr(st, "bf_color", "黑") or "")
-        _bf_sz = getattr(st, "bf_size", None)
-        self.bf_size_var.set("" if _bf_sz is None else f"{_bf_sz:g}")
-        # 分岔图·初值点2 (v2.6.3)
-        self.bf_marker2_var.set(getattr(st, "bf_marker2", "") or "")
-        self.bf_color2_var.set(getattr(st, "bf_color2", "") or "")
-        _bf2_sz = getattr(st, "bf_size2", None)
-        self.bf_size2_var.set("" if _bf2_sz is None else f"{_bf2_sz:g}")
+        self.analysis.set_scatter_style(
+            pc_marker=getattr(st, "pc_marker", "点"),
+            pc_color=getattr(st, "pc_color", "黑") or "",
+            pc_size=getattr(st, "pc_size", None),
+            bf_marker=getattr(st, "bf_marker", "圆圈"),
+            bf_color=getattr(st, "bf_color", "黑") or "",
+            bf_size=getattr(st, "bf_size", None),
+            bf_marker2=getattr(st, "bf_marker2", "") or "",
+            bf_color2=getattr(st, "bf_color2", "") or "",
+            bf_size2=getattr(st, "bf_size2", None))
         # 参数平面负/正两块色区的颜色 (v1.5.2)
         self.ext.set_pl_colors(getattr(st, "pl_neg_color", "") or "",
                               getattr(st, "pl_pos_color", "") or "")
@@ -1996,9 +1809,9 @@ class App(tk.Tk):
         if getattr(self, "cb_fast", None):
             n2 = dim * (dim - 1) // 2
             n3 = dim * (dim - 1) * (dim - 2) // 6 if dim >= 3 else 0
-            self.cb_fast[0].configure(text=f"时序图 ({dim} 张)")
-            self.cb_fast[1].configure(text=f"相平面图 ({n2} 张)")
-            self.cb_fast[2].configure(
+            self.analysis.cb_fast[0].configure(text=f"时序图 ({dim} 张)")
+            self.analysis.cb_fast[1].configure(text=f"相平面图 ({n2} 张)")
+            self.analysis.cb_fast[2].configure(
                 text=f"三维相图 ({n3} 张)" if n3 else "三维相图 (需 ≥3 维)")
         opts = list(self.var_list) + [str(i) for i in range(dim)]
         for cb_name in ("pc_plane_cb", "pc_rec_cb",
@@ -3256,9 +3069,9 @@ class App(tk.Tk):
             plot_t0=opt_f(self.sys.plot_t0_var),
             plot_t1=opt_f(self.sys.plot_t1_var),
             ts_ypad=f(self.sys.ts_ypad_var, 0.0),
-            do_time=self.do_time.get(),
-            do_phase2d=self.do_phase2d.get(),
-            do_phase3d=self.do_phase3d.get(),
+            do_time=self.analysis.do_time.get(),
+            do_phase2d=self.analysis.do_phase2d.get(),
+            do_phase3d=self.analysis.do_phase3d.get(),
             phase3d_triples=parse_triple_spec(
                 getattr(self, "var_list", []) or [],
                 getattr(self, "phase3d_spec_var", tk.StringVar()).get()),
@@ -3266,9 +3079,9 @@ class App(tk.Tk):
                 None if getattr(self, "share_limits_var", tk.StringVar()).get()
                 == "各自自适应" else
                 getattr(self, "share_limits_var", tk.StringVar()).get()),
-            do_poincare=self.do_poincare.get(),
-            do_bifurcation=self.do_bifurcation.get(),
-            do_lyapunov=self.do_lyapunov.get(),
+            do_poincare=self.analysis.do_poincare.get(),
+            do_bifurcation=self.analysis.do_bifurcation.get(),
+            do_lyapunov=self.analysis.do_lyapunov.get(),
             pc_t_trans=f(self.pc_trans_var, 100.0),
             pc_t_win=f(self.pc_win_var, 300.0),
             pc_dt=f(self.pc_dt_var, 0.005),
@@ -3336,8 +3149,8 @@ class App(tk.Tk):
             boxdim_vars=(self.boxdim_vars_var.get().strip() or None),
             boxdim_n_sizes=i(self.boxdim_nsizes_var, 14),
             boxdim_sat_frac=f(self.boxdim_sat_var, 0.35),
-            outdir=self.outdir_var.get().strip() or DEFAULT_OUTDIR,
-            save=self.save_var.get(),
+            outdir=self.analysis.outdir_var.get().strip() or self.analysis.DEFAULT_OUTDIR,
+            save=self.analysis.save_var.get(),
             dpi=i(self.sys.dpi_var, 300),
             fig_size=self._fig_size_inch(),
             style=self._collect_style(),
@@ -3631,7 +3444,7 @@ class App(tk.Tk):
         if not self.figs:
             messagebox.showinfo("提示", "当前还没有图片, 请先运行分析。")
             return
-        init = self.outdir_var.get().strip() or DEFAULT_OUTDIR
+        init = self.analysis.outdir_var.get().strip() or self.analysis.DEFAULT_OUTDIR
         d = filedialog.askdirectory(
             title="选择保存所有图片的文件夹",
             initialdir=init if os.path.isdir(init) else None)
@@ -3675,9 +3488,9 @@ class App(tk.Tk):
             self._open_folder(d)
 
     def on_pick_outdir(self):
-        d = filedialog.askdirectory(initialdir=self.outdir_var.get())
+        d = filedialog.askdirectory(initialdir=self.analysis.outdir_var.get())
         if d:
-            self.outdir_var.set(d)
+            self.analysis.outdir_var.set(d)
 
     def _open_folder(self, d):
         try:
@@ -3686,7 +3499,7 @@ class App(tk.Tk):
             self._log(f"文件夹: {d}")
 
     def open_outdir(self):
-        d = self.outdir_var.get().strip() or DEFAULT_OUTDIR
+        d = self.analysis.outdir_var.get().strip() or self.analysis.DEFAULT_OUTDIR
         if not os.path.isdir(d):
             os.makedirs(d, exist_ok=True)
         self._open_folder(d)
@@ -3862,10 +3675,10 @@ class App(tk.Tk):
         """扩展分析(作图菜单)的单运行: 只勾选指定的一项再运行"""
         if not self._require_idle():
             return
-        flags = {"time": self.do_time, "phase2d": self.do_phase2d,
-                 "phase3d": self.do_phase3d, "poincare": self.do_poincare,
-                 "bifurcation": self.do_bifurcation,
-                 "lyapunov": self.do_lyapunov,
+        flags = {"time": self.analysis.do_time, "phase2d": self.analysis.do_phase2d,
+                 "phase3d": self.analysis.do_phase3d, "poincare": self.analysis.do_poincare,
+                 "bifurcation": self.analysis.do_bifurcation,
+                 "lyapunov": self.analysis.do_lyapunov,
                  "power": self.ext.do_power, "basin": self.ext.do_basin,
                  "scan2d": self.ext.do_scan2d, "boxdim": self.ext.do_boxdim}
         if kind not in flags:
@@ -4605,10 +4418,10 @@ class App(tk.Tk):
     def _run_single(self, kind):
         if not self._require_idle():
             return
-        flags = {"time": self.do_time, "phase2d": self.do_phase2d,
-                 "phase3d": self.do_phase3d, "poincare": self.do_poincare,
-                 "bifurcation": self.do_bifurcation,
-                 "lyapunov": self.do_lyapunov}
+        flags = {"time": self.analysis.do_time, "phase2d": self.analysis.do_phase2d,
+                 "phase3d": self.analysis.do_phase3d, "poincare": self.analysis.do_poincare,
+                 "bifurcation": self.analysis.do_bifurcation,
+                 "lyapunov": self.analysis.do_lyapunov}
         if kind not in flags:
             return
         for k, v in flags.items():
