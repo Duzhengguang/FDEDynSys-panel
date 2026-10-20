@@ -338,7 +338,7 @@ class StylePanel(Panel):
         """导出当前样式为 JSON"""
         from dynanasys import plotting as _pl
         try:
-            st = self._collect_style()
+            st = self.app._collect_style()
             errs = st.validate()
             if errs:
                 messagebox.showerror("设置错误", "\n".join(errs))
@@ -368,7 +368,7 @@ class StylePanel(Panel):
         from run_gui import _style_sample_figs
         from dynanasys import plotting as _pl
         try:
-            st = self._collect_style()
+            st = self.app._collect_style()
         except Exception as exc:
             messagebox.showerror("设置错误", f"绘图设置有误: {exc}")
             return
