@@ -1,0 +1,524 @@
+# DynAnaSys GUI 面板拆分手册
+
+> 写给**下一个要拆面板的人**（或下一个会话的我自己）。
+> 素材来源：`dynsys50` 分支 `refactor/ocont-panel` 上 10 个面板的实战，
+> 累计踩坑 **20 个**，全部有据可查。
+> 配套行为锁定测试：`verify_{ocont,homo,ext,pyconsole,analysis,codim,style,complexity,system,bifurcation}_panel.py`
+
+---
+
+## 0. 为什么按「面板」拆，而不是按「文件」拆
+
+先看一组实测数据（`dynsys10` 原始状态）：
+
+| 指标 | 数值 | 含义 |
+|---|---|---|
+| `run_gui.py` 行数 | 6000 | 单文件巨型类 |
+| App 方法数 | 161 | — |
+| App 属性数 | 434（含 418 个共享状态） | 全在一个命名空间 |
+| **跨前缀方法调用边** | **238 条，占 68.6%** | 逻辑耦合，不是文件组织问题 |
+| 面板私有属性 | 130 | ← **这才是能安全搬走的部分** |
+| 跨面板/与 CORE 共享 | 109 | 必须留在 App，走 `self.app.` |
+| 叶子方法（无依赖） | **1 个** | 几乎没有能独立搬的单元 |
+
+**结论**：耦合根源是 `self.<共享状态>` 的普遍使用，**拆文件一个都不会少** ——
+只是从「同文件内调用」变成「跨模块 import」，还多一层 import 环风险。
+所以先做 **类隔离**（Panel 基类），最后才考虑文件拆分。
+
+---
+
+## 1. 标准流程（五步，不可跳）
+
+```
+① 先写行为锁定测试，跑绿  ← 必须在动代码之前
+② AST 分析依赖边界
+③ 搬迁（代码逐行原样搬）
+④ 复跑同一测试，必须仍全绿
+⑤ 跑全套回归 + 静态检查 → 提交
+```
+
+**① 为什么必须先写**：只有「重构前后各跑一次、两次都绿」才叫**行为未变**。
+先写测试还能顺手校准出你**以为**的语义与**实际**语义的差异（见 §5.1）。
+
+---
+
+## 2. 架构约定
+
+```python
+class Panel:                      # dynanasys/gui_panel.py, 159 行
+    tag = "xxx"                   # msgq 消息 tag
+    prefix = "xxx_"               # 控件名前缀（命名铁律）
+    def __init__(self, app, parent):
+        self.app = app            # 唯一持有的引用
+    # 便捷转发（替代散乱的 self.app.xxx）
+    def log(self, msg): ...       # → self.app._log
+    def put(self, msg): ...       # → self.app.msgq.put
+    @property token / worker
+```
+
+规则：
+1. **Panel 只持有一个 `app` 引用**。共享状态一律 `self.app.xxx`，
+   于是**所有跨面板依赖一眼可见、可审计**。
+2. **凡是 `self.app.` 开头处就是接缝。** 迁移脚本只改这一类。
+3. **App 侧不写转发层**（`@property` / `__getattr__` 代理）。
+   中途试过，加了又删 —— 直接 `self.xxx_panel.method()` 更干净。
+4. **控件沿用原名不改**（`do_*` / `bf_*` / `pc_*`）。
+   它们是既有对外契约（`_collect_config`、`.dses` 会话文件都读它们），
+   改名会波及一片。
+
+---
+
+## 3. ⚠️ 十个坑（每个都实际翻过车）
+
+### 坑 1：`tk.Tk` **不能用 `@property` 转发**（最隐蔽）
+
+```python
+# ❌ 11 个控件全部失效
+@property
+def ocont_param(self):
+    return self.ocont.ocont_param
+```
+
+**症状**：`AttributeError: '_tkinter.tkapp' object has no attribute 'ocont_param'`
+
+**原因**：`tk.Tk` 自己实现了 `__getattr__`。实例属性找不到时它被调用，
+而它在 **tkinter 层**直接抛 `AttributeError`，**抢在 `@property` 的
+数据描述符协议之前** —— 所以 property 永远不会被执行。编译、import、
+GUI 冒烟**全都通过**，只有真访问才炸。
+
+**正解**：不要转发层。若必须转发，用 `__getattr__` + frozenset 白名单：
+```python
+def __getattr__(self, name):
+    if name in _ALLOWED:
+        panel = self.__dict__.get("panel_name")
+        return None if panel is None else getattr(panel, name, None)
+    raise AttributeError(...)
+```
+**更好的正解**：干脆不转发，App 侧直接写 `self.ocont.ocont_param`。
+（本项目最终走了这条。）
+
+---
+
+### 坑 2：菜单项必须 lambda 延迟绑定
+
+```python
+# ❌ 建菜单那一刻就 AttributeError
+command=self.pyc.py_file_new
+```
+**原因**：`_build_menubar()` 在 `_build_layout()` **之前**执行，
+那时 `self.pyc` 面板实例还没创建。而 `command=` 存的是**绑定方法对象**
+—— 求值即取属性，不是延迟调用。
+
+**正解**：
+```python
+command=lambda _m="py_file_new": self.pyc.py_file_new()
+```
+**判定规则**：凡是**面板实例化晚于菜单构建**的场景，都要这么处理。
+
+---
+
+### 坑 3：AST 的 `f.lineno` 指向 **def 行**，装饰器在**上面**
+
+```python
+s = f.lineno - 1                      # ← 默认起点是 def 行
+while s-1 >= 0 and pre[s-1].lstrip().startswith("@"):
+    s -= 1                            # ← 必须先把装饰器并进来
+```
+**症状**：删方法后留下孤立 `@staticmethod`，后面跟注释块再跟
+`MENU_FONT = ...` 就是**语法错误**，报错位置离真正原因很远。
+
+---
+
+### 坑 4：切片 `lines[f.lineno:]` 会**丢掉 def 行**
+
+```python
+b = lines[f.lineno:f.end_lineno]        # ❌ 丢了 def 行
+b = lines[f.lineno - 1:f.end_lineno]    # ✅ 含 def 行
+```
+**症状**：面板文件里只剩 `__init__`，后面跟一堆孤立代码（方法体在、函数头没了）。
+
+---
+
+### 坑 5：搬迁三步的**顺序陷阱**（连翻 3 次）
+
+| 顺序 | 症状 | 根因 |
+|---|---|---|
+| 先替换调用点 | `self.ocont = OcontPanel(...)` 被插到委托层**后面**成悬空代码 | 调用点与委托层**共用锚点文本** |
+| 先做 AST 删除 | 调用行被连带清掉（它紧贴被删方法的注释块） | 注释并入范围过大 |
+| 委托层插在调用点**前** | 实例化行落进方法体，`self.ocont` 永远 `None` | 插入点在调用点之前 |
+
+**正解顺序**：**替换调用点 → AST 删除方法 → 插委托层**，三步**都按行号定位**。
+
+---
+
+### 坑 6：`_grid_row` 用 `setattr` **动态建控件**，AST 看不到
+
+```python
+def _grid_row(self, f, row, label, key, values, default, **kw):
+    var = tk.StringVar(master=self, value=default)
+    setattr(self, key + "_var", var)      # ← 静态分析完全不可见
+    ...
+```
+**症状**：我据此判定「7 个样式变量功能缺失、四版都有问题」并向你汇报 ——
+**那个结论是错的**。实际运行时 `pc_marker_var` 等全部存在且可改。
+
+**铁律 · 判定「变量/控件是否存在」必须运行时核实三件事**：
+```python
+v in app.__dict__      # 真的建了吗
+obj.set(x)             # 改得动吗
+consumer().field       # 用得上吗
+```
+**永远不要**用「静态搜不到赋值」就下「功能缺失」的结论。
+`setattr` / `__getattr__` / 反射代理都会让静态分析失真。
+
+**顺带**：`App._grid_row` 被 **4 个页面共用 50 处**，**绝对不能搬走** ——
+搬走会让复杂度/分岔/基础三页的控件**全部消失**。面板经 `self.app._grid_row` 调用，
+于是 `_grid_row` 生成的控件**仍留在 App 上**，面板经 `self.app.<key>_var` 访问。
+
+**提取这些 key 必须用 AST**（正则 `_grid_row\([^)]*"cx_..."\)` 跨不过多行调用，
+我因此漏了 `cx_var`）：
+```python
+keys = set()
+for n in ast.walk(ast.parse(src)):
+    if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "_grid_row"):
+        for a in list(n.args) + [k.value for k in n.keywords]:
+            if isinstance(a, ast.Constant) and a.value.startswith("cx_"):
+                keys.add(a.value)
+```
+
+---
+
+### 坑 7：改名后 `build()` 里的 `command=` **不会自动跟着改**
+
+搬迁脚本改了 `def on_style_reset` → `def on_reset`，但方法体内
+`command=self.on_style_reset` 是**字符串式引用原名**，脚本的正则改不到。
+
+**症状**：`AttributeError` 起不来。
+
+**正解**：在搬迁脚本里**统一替换**（不要事后手工补）：
+```python
+for _o, _n in (("self.on_style_reset", "self.on_reset"), ...):
+    body = body.replace(_o, _n)
+```
+
+---
+
+### 坑 8：整段文本替换因**空白 / 中文标点差异**匹配失败
+
+用 `str.replace()` 搬一整段代码，会因不可见空格、全角标点失配。
+**正解**：改用**行号切片**（由关键字定位起止）：
+```python
+a = next(i for i, ln in enumerate(lines) if "def _t_changed" in ln)
+b = next(i for i in range(a, len(lines)) if "trace_add" in lines[i])
+del lines[a:b]
+```
+
+---
+
+### 坑 9：脚本改「某行」前必须确认那行**搬家后是否唯一**
+
+时序图那次：脚本按 `t_end_var.trace_add` 行号定位「系统定义页的转发逻辑」，
+但**搬家后分析页也有同名 `trace_add`**，于是转发逻辑被塞进分析页自己 →
+自我转发 → **联动实测失效**（改 T=500 右端没动）。
+
+**正解**：trace 全部注册在**控件所在的页面**，转发方法删掉。
+**判定规则**：定位某行做改写前，先 `grep -c` 确认它在「改动之后」仍唯一。
+
+---
+
+### 坑 10：回滚必须**连新建文件一起删**
+
+style 首次搬迁失败，回滚时只 `git checkout run_gui.py`，
+**漏删半成品 `gui_style.py`（545 行）**。它能存在但 import 不了也不报错，
+却让后来人以为已经拆过。
+
+---
+
+## 4. ⚠️ 脚本编写教训：骨架手写，别用脚本生成
+
+我试图让搬迁脚本**生成**面板骨架（`DOC = '''...'''` + `HEADER = '''...'''`
++ `EXPORTS`），内部 docstring 的引号**互相提前闭合**，连修 4 次都过不了：
+`SyntaxError` 位置离真正原因隔了 80 行。
+
+**正解**：
+1. **骨架文件手写好**，方法体位置留 `# @@BODY@@` 占位符；
+2. 脚本只负责**填充方法体** + 改 `run_gui.py`。
+
+生成式写文件比手写更容易在引号/缩进上翻车 —— 骨架固定后脚本才干净。
+
+---
+
+## 5. 语义校准：不要相信方法名给你的直觉
+
+### 5.1 codim 的两个解析函数，与 ocont 的同类函数**语义相反**
+
+```
+_ocont._parse_ocont_guess(dim)   读控件
+    空输入   -> None
+    非法输入 -> None
+
+_codim._codim_parse_guess(s, dim)  收字符串，纯函数
+    空串     -> 返回原点 [0.0]*dim
+    非法输入 -> raise ValueError
+```
+不实测就写测试，必然写错。**逐项锁定**（本次锁了 11 条解析用例）。
+
+### 5.2 其他实测校准
+
+| 函数 | 直觉 | 实际 |
+|---|---|---|
+| `_collect_config()` | 返回 dict | 返回 **AnalysisConfig 对象**（用 `getattr`） |
+| `_collect_complexity_config()` | 返回 cfg 对象 | 返回 **dict（22 键）** |
+| `_collect_style()` | 会消失 | **故意留在 App**，它是合并层 |
+| `py_buttons` | list | **dict**（len 17） |
+| `py_insert_template` | `_py_insert_template` | **无下划线前缀**；签名 `(name, run_now)`，按**模板名**调用 |
+| `_py_tip` / `_py_default_snippet` | 普通方法 | **staticmethod**（签名无 `self`） |
+| 6 个任务开关默认值 | 全 False | `do_time`/`do_phase2d`/`do_phase3d` **默认 True** |
+| 复杂度 4 个开关 | 全 False | `shannon`/`pe`/`cjs`/`lz` **默认 True** |
+| 积分时长 T | 300 | 默认预设（Van der Pol）加载时**设为 60** |
+| `do_time`/`plot_t1` 联动 | 改 T 总是带动右端 | 只在**用户没手动改过时**才带动（`_plot_t1_manual` 标记） |
+
+---
+
+## 6. 静态检查六次抓出漏改 —— 全部是**方法调用**
+
+`verify_no_name_collision.py` 的「失效的 self.方法调用」检测
+（AST 找 `self.X()` 但类内无 `def X`），六次抓出我漏改的地方：
+
+| 次 | 漏改内容 | 何时炸 |
+|---|---|---|
+| 1 | ocont 重命名的调用处 | **GUI 启动即闪退** |
+| 2 | msgq tag + `_set_cont_result` | 点按钮才炸（潜伏 bug） |
+| 3 | `_poll` 的 `_set_codim_result` | 跑余维分岔时 |
+| 4 | `self._rebuild_series_rows` | 换配色时 |
+| 5 | `_poll` 的 `_set_complexity_result` | 跑复杂度时 |
+| 6 | `_collect_bif_marks` + `_set_bif_result` + `_bif_running` | 出分岔图 / 跑引擎①②时 |
+
+**共同点：全是方法调用，不是属性引用。** 我的「属性名改写清单」按
+`self.<name>` 匹配，虽然能匹配到，但**我改的是清单里的属性名，
+方法名不在清单里**。
+
+**结论**：`py_compile` 查不出的错，只能靠
+**静态检查（AST）+ 行为测试（运行时）** 双重兜住。两者缺一不可。
+
+---
+
+## 7. `_refresh_choices` 里的**字符串元组**也要改
+
+```python
+for cb_name, var_name in (("codim_param_cb", "codim_p_var"), ...):
+    cb = getattr(self, cb_name, None)      # ← 元组里的字符串, 正则改不到
+```
+面板搬走后控件不在 App 上，`getattr` 拿到 `None`，下拉框静默失效。
+
+**正解**：名字带点时先取面板再取属性。
+```python
+_own = self
+if "." in cb_name:
+    _pn, cb_name = cb_name.split(".", 1)
+    _own = getattr(self, _pn, None)
+cb = getattr(_own, cb_name, None) if _own else None
+```
+
+---
+
+## 8. 拆下一个面板的检查清单
+
+```
+□ AST 核准边界：_build_X_tab 行数 + 配套方法群（别只看前者！）
+□ 查本页控件：直接赋值 vs _grid_row 生成（后者留 App）
+□ 查跨面板引用：谁读本页控件、读的是属性还是方法调用
+□ 查 msgq / 菜单 / _build_menubar 的接缝
+□ 写行为锁定测试，跑绿 → 提交（安全网）
+□ 手写骨架（含 # @@BODY@@ 占位符）
+□ 写搬迁脚本：替换调用点 → AST 删除 → 插委托层（全按行号）
+□ 脚本内统一处理改名（含 build() 里的 command=）
+□ 改 external 引用：属性名 + 方法名 + 字符串元组
+□ py_compile
+□ 跑本面板测试 → 全绿
+□ 跑全套面板测试 + pytest + 静态检查
+□ 截图验收（PrintWindow，避免 ImageGrab 抓到别的窗口）
+□ 提交
+```
+
+---
+
+## 9. 数值与作图红线（勿破坏）
+
+- **Kuznetsov l1 = 2s**：`s` 是径向 Hopf 的 `ṙ = μr + s·r³` 系数。
+  `s = −1` ⇒ **l1 = −2**，不是 −1。
+- **0-1 检验的 K 受 Pearson 相关界 [−1,1] 限制**，不会大于 1；
+  **白噪声的 K 也→1** ⇒ K→1 **不能**直接断言混沌，须配合 IAAFT 替代数据。
+- **IAAFT 保持功率谱**，对 K 无判别力；用**排列熵 PE** 判别力最强。
+- **加性噪声不改变 Lyapunov 指数**：`dx = a·x·dt + b·dW` 的 λ₁ = a，与 b 无关。
+- **Caputo 分数阶无半群性质** ⇒ 无经典 Floquet 乘子。分岔分析只适用整数阶。
+- **Matignon 判据**：稳定 ⟺ `|arg λⱼ| > απ/2`。
+- **VdP μ=3 的极限环不是圆**（r 从 1.26 到 5.16）。要精确圆环用简谐振子。
+- **图内文字一律英文**：中文在 Times New Roman 下渲染成豆腐块，
+  matplotlib 直接报 `Glyph 38797 missing from Times New Roman`。
+  用 `PD`/`SN`/`NS`/`H`/`FE` 等缩写。
+- **性能红线**：`poincare_section` 必须保持 `T = traj[:, mask_t]` 只复制一次，
+  **绝不要**写 `traj[k][mask_t]` 进逐交点循环 —— 那会击穿 v1.5.1
+  那次提速 50~185 倍的成果（3.2 s/点 vs 0.015 s/点）。
+
+---
+
+## 10. 倍周期标注为什么必须用引擎②
+
+引擎① 靠庞加莱交点**聚类**判周期数，前提是每个参数点都落在**同一周期轨**上。
+但出图（`engine.bifurcation`）用的是各点**独立初值**，瞬态不足时不同点落到
+不同吸引子 —— **实测周期数在 5/6/9/13/17/18/19/20/21 间乱跳**，
+根本不是整数倍级联。这种数据上标出来的「倍周期」是**错的**。
+
+引擎②（Newton 打靶 + Floquet 乘子）**不依赖聚类**，位置与类型都可靠，
+且是精确值 —— 论文里可直接引用。代价是要多跑一步。
+
+---
+
+## 12. ⚠️ 坑 11：面板模块**漏 import**（最隐蔽，编译/静态检查全绿）
+
+2026-10-20 三项质量验证时**真跑 GUI 逐页切换**才抓出 **7 处**：
+
+| 文件 | 缺失 | 触发条件 |
+|---|---|---|
+| `gui_pyconsole.py` | `threading` / `os` / `_example_dir` | 切到「通用计算」页 / 打开脚本 |
+| `gui_bifurcation.py` | `CancelToken` | 点「开始扫描」 |
+| `gui_codim.py` | `plotting` | 出余维分岔图 |
+| `gui_complexity.py` | `complexity as _cx` / `engine` | 跑复杂性分析 |
+| `gui_style.py` | `_style_sample_figs` | 点样式预览 |
+
+**为什么查不出**：`NameError` 只在**运行时执行到该行**才炸。
+`py_compile` 只查语法；前三类静态检测（全在 `run_gui.py` 上）也覆盖不到。
+
+### 正解
+
+`verify_no_name_collision.py` 第四类检测「**未导入即使用的名字**」：
+AST 找 `ast.Name` 且 `ctx == Load`、但**任何作用域都没绑定过**的名字。
+
+写这个检测时踩了两个坑（**都靠反向验证发现**）：
+
+1. **必须作用域感知** —— 只扫模块级 import/赋值，会把函数内的
+   局部 import、局部赋值、函数参数**全误报为缺失**（第一版误报 6 个）。
+   解法：收集**所有作用域**的绑定名当白名单，
+   再找「Load 但哪都没绑定」的 —— **宁可漏报也不误报**。
+2. **扫描范围必须含全部 `dynanasys/gui_*.py`** —— 起初只扫
+   `run_gui.py`，注入了 threading bug 后仍报 PASS（**假绿**）。
+
+**反向验证是必须的**：删掉 `import complexity as _cx` → 应报 FAIL；
+还原 → 应 PASS。没做这步就不知道检测是真是假。
+
+### 循环依赖：模块级 import 会成环
+
+`_example_dir` / `_style_sample_figs` 是 **`run_gui` 的顶层函数**。
+模块级 `from run_gui import ...` 会形成
+`gui_xxx → run_gui → gui_xxx` 环。
+
+```python
+def py_file_open(self):
+    # 惰性 import: 避免 gui_pyconsole -> run_gui -> gui_pyconsole 循环依赖
+    from run_gui import _example_dir
+    path = filedialog.askopenfilename(initialdir=_example_dir(), ...)
+```
+
+⚠️ **惰性 import 不能插在关键字参数中间**：
+```python
+# ❌ SyntaxError
+path = filedialog.askopenfilename(initialdir=...,
+                                  from run_gui import _example_dir)   # 语法错误
+# ✅ 必须放函数体首行
+```
+
+---
+
+## 13. 质量验证三件套（每次收尾必做）
+
+### ① 计算准确性 —— 与原始版逐点比对
+
+```python
+# 同参数跑两个版本, 逐点比 maxdiff
+for (ta, pa), (tb, pb) in zip(refac, orig):
+    for x, y in zip(pa, pb):
+        assert np.max(np.abs(x - y)) == 0.0
+```
+2026-10-20 实测：**14000 点 × 7 张图 maxdiff = 0.000e+00**。
+这是「零数值变更」唯一的硬凭据，比任何测试都有说服力。
+
+### ② 运行稳定性 —— 必须**真跑 GUI**
+
+```python
+app = G.App(); app.update()
+for i in range(app.nb.index("end")):      # 逐页切换
+    app.nb.select(i); app.update()
+# 再逐个触发关键回调(collect_config / set_result / parse_guess ...)
+```
+⚠️ 静态检查**不能替代**这一步 —— 坑 11 就是靠它抓出来的。
+**弹出框要先 stub**（`messagebox.showinfo = lambda *a, **k: None`），
+否则会阻塞。
+
+### ③ 作图正确性 —— 用用户真实模型目视核验
+
+用 **Gen3D Sprott-B**（用户的论文模型）：
+`dx/dt = a·y·z`，`dy/dt = b(x−y)+c·x·z`，`dz/dt = d(1−x·y)+p·z`
+参数 `a=2.8, b=1.75, c=3.0, d=1.4, p=0.7`，初值 `[0.95, 0.95, 0]`。
+
+正确判据：**双涡卷吸引子的两卷结构清晰可辨**，坐标轴 $x/y/z$ 标注正常。
+
+**加载预设要用 `app.load_preset("Gen3D Sprott-B")`** ——
+直接 `on_parse()` 读的是文本框内容（默认 Van der Pol），不是你要的模型。
+
+---
+
+## 14. 版本号同步（五处，缺一不可）
+
+结构性重构走 **minor+1、patch 归零**（1.15.0 → **1.16.0**）：
+
+```
+dynanasys/__init__.py   __version__ = "1.16.0"      ← 单一来源
+dynanasys/help.html     title / sub / 页脚 三处
+更新日志.md             插 v1.16.0 条目（表格列出全部面板）
+使用说明.txt            首行版本号
+README.md               插条目 + 把「（当前）」标记上移
+```
+⚠️ help.html 里**历史版本串不要动**（只改当前那几处）。
+
+---
+
+## 15. 收尾清理清单
+
+```
+□ 先归档再删（顶层无 git，删了就没了）
+    refactor_archive/  ← 10 个搬迁脚本 + 本手册
+□ 删顶层临时诊断脚本（_*_diag* / _calib_* / _smoke_*）
+□ 删临时 png（字体检查图等）
+□ 包内 __pycache__ / *.pyc 归零
+□ 删临时 log
+□ 保留 example/（用户模型算例）、output/、screenshots/（验收用）
+□ 提交
+```
+
+---
+
+## 11. 提交信息模板
+
+```
+refactor(<面板>): <页面名>搬进 <X>Panel(第 N 个)
+
+**四版未同步**。run_gui.py <起> -> <终> 行(App <起> -> <终> 方法)。
+
+## 改动
+新增 dynanasys/gui_<x>.py —— <X>Panel(Panel), <N> 行
+迁移 <M> 个方法 <K> 行: ...
+App 侧引用改写 <J> 处
+
+## <本页特殊之处>
+...
+
+## 坑
+1. ...（现象 → 根因 → 正解）
+
+## 验证(重构前后各一次, 两次全绿)
+verify_<x>_panel.py  <前> -> <后> ALL PASS
+前 N 个面板零回归: ...
+pytest 5/5 + 静态检查 4/4 ALL PASS
+```
