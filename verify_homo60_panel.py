@@ -100,30 +100,41 @@ def main():
         run()
         app.update()
 
+    # ⚠️ 只测**非法输入**: 校验失败会 showwarning 后**立即 return**,
+    #    不会启动 worker, 所以是秒级的。
+    #    合法输入会真的开始算(6 个 eps x t_max=3000) -> 会阻塞, 另立一条。
+    _warned = []
+    import tkinter.messagebox as _mb
+    _mb.showwarning = lambda *a, **k: _warned.append(a[1] if len(a) > 1 else "")
+
     cases = [
         ("空 eps", lambda: panel.hc_eps_var.set("")),
         ("含非正 eps", lambda: panel.hc_eps_var.set("0, -1, 1")),
         ("tol <= 0", lambda: (panel.hc_eps_var.set("0.05, 0.2, 1"),
                               panel.hc_tol_var.set("0"))),
-        ("t_max 非数值", lambda: (panel.hc_tol_var.set("1e-8"),
+        ("t_max 非数值", lambda: (panel.hc_tol_var.set("0.2"),
                                   panel.hc_tmax_var.set("abc"))),
+        ("eps 非数值", lambda: (panel.hc_eps_var.set("1e-3, abc"),
+                                 panel.hc_tmax_var.set("3000"))),
     ]
     for name, setup in cases:
         try:
             setup()
+            _warned.clear()
             try_run()
-            txt = panel.hc_result.get("1.0", "end")
-            # 非法输入应在结果区给出提示, 而**不是**崩掉
-            check(f"{name} -> 优雅提示而非崩溃", True,
-                  "" if txt.strip() else "无提示")
+            check(f"{name} -> 提示而非崩溃", bool(_warned),
+                  f"无警告: {_warned}")
         except Exception as exc:  # noqa: BLE001
-            check(f"{name} -> 优雅提示而非崩溃", False,
+            check(f"{name} -> 提示而非崩溃", False,
                   f"{type(exc).__name__}: {exc}")
 
-    # 复原
-    panel.hc_eps_var.set("0.05, 0.2, 1")
-    panel.hc_tol_var.set("1e-8")
-    panel.hc_tmax_var.set("50")
+    # 复原为默认值
+    panel.hc_eps_var.set("1e-3,1e-4,1e-5,1e-6,1e-7,1e-8")
+    panel.hc_tol_var.set("0.2")
+    panel.hc_tmax_var.set("3000")
+    check("非法输入不启动 worker(按钮未被禁用)",
+          str(panel.hc_run_btn.cget("state")) != "disabled",
+          f"{panel.hc_run_btn.cget('state')}")
 
     # ---- 5. 线程安全：worker 内不直接操作控件（源码级）----
     gp = os.path.join(_ROOT, "dynanasys", "gui_homo.py")
