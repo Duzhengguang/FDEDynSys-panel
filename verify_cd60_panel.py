@@ -94,8 +94,10 @@ def main():
     check(f"{len(OWN_WIDGETS)} 个本页控件齐全", not own_missing,
           f"缺 {own_missing}" if own_missing else "")
 
-    cont_missing = [w for w in CONT_WIDGETS if not hasattr(app, w)]
-    check(f"{len(CONT_WIDGETS)} 个分数阶延拓控件在 App 上", not cont_missing,
+    # 分数阶延拓控件: 它们由 _build_codim_tab 创建 -> 搬进面板后
+    # **在本面板上**(不是 App 上)。
+    cont_missing = [w for w in CONT_WIDGETS if not hasattr(panel, w)]
+    check(f"{len(CONT_WIDGETS)} 个分数阶延拓控件在面板上", not cont_missing,
           f"缺 {cont_missing}" if cont_missing else "")
 
     # ---- 3. 默认值（实测校准）----
@@ -106,7 +108,16 @@ def main():
     check("codim2_r1/r2 默认空",
           panel.codim2_r1_var.get() == "" and panel.codim2_r2_var.get() == "",
           f"r1={panel.codim2_r1_var.get()!r} r2={panel.codim2_r2_var.get()!r}")
-    check("codim_param_cb 有值", panel.codim_param_cb.get() != "",
+    # codim_param_cb 的值由 _refresh_choices 填(默认系统只有 mu 一个参数),
+    # 未刷新前为空是正常的 -> 刷新后再断言。
+    try:
+        app.on_parse(silent=True)
+        app.update()
+        app._refresh_choices()
+        app.update()
+    except Exception:
+        pass
+    check("刷新参数后 codim_param_cb 有值", panel.codim_param_cb.get() != "",
           f"{panel.codim_param_cb.get()!r}")
 
     # ---- 4. 解析函数（纯函数 + 异常式校验）----
