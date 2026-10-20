@@ -48,6 +48,7 @@ from dynanasys import complexity as _cx            # v2.6 复杂性分析
 from dynanasys.runner import export_trajectory_csv, export_poincare_csv, \
     export_lyapunov_csv
 from dynanasys.engine import CancelToken
+from dynanasys.gui_system import SystemPanel           # 系统定义页
 
 APP_TITLE = "DynAnaSys — 动力系统分析系统"
 APP_NAME = "DynAnaSys"          # 正式名称 (Dynamic Analysis System)
@@ -261,7 +262,7 @@ class App(tk.Tk):
         nb = ttk.Notebook(left)
         nb.pack(fill=tk.BOTH, expand=True)
         self.nb = nb                    # 供菜单切换页签使用
-        self._build_system_tab(nb)
+        self.sys = SystemPanel(self, nb)
         self._build_analysis_tab(nb)
         self._build_basic_tab(nb)        # 稳定性分析页 (v2.4.2 新增, 位于「基础性分析」之后)
         self._build_bifurcation_tab(nb)  # 周期性分析页 (v2.5.0 新增, 位于「稳定性分析」之后)
@@ -284,142 +285,6 @@ class App(tk.Tk):
         # 初始状态同步: 无图时把"保存所有图片/另存当前图"菜单项与结果区按钮一并置灰
         self._update_save_btn_state()
 
-    # ------------------------------------------------------------------
-    def _build_system_tab(self, nb):
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="系统定义")
-
-        ttk.Label(f, text="微分方程 (每行一个):").pack(anchor=tk.W)
-        self.eq_text = tk.Text(f, height=6, font=("Consolas", 11), wrap=tk.NONE)
-        self.eq_text.pack(fill=tk.X, pady=(0, 6))
-
-        row = ttk.Frame(f)
-        row.pack(fill=tk.X, pady=2)
-        ttk.Label(row, text="变量:").pack(side=tk.LEFT)
-        self.var_var = tk.StringVar(value="x, y, z")
-        ttk.Entry(row, textvariable=self.var_var, width=22).pack(side=tk.LEFT, padx=4)
-        ttk.Button(row, text="识别参数",
-                   command=self.on_identify).pack(side=tk.LEFT, padx=10)
-        ttk.Button(row, text="解析并校验",
-                   command=self.on_parse).pack(side=tk.LEFT)
-
-        arow = ttk.Frame(f)
-        arow.pack(fill=tk.X, pady=(2, 0))
-        ttk.Label(arow, text="阶数 α:").pack(side=tk.LEFT)
-        self.alpha_var = tk.StringVar(value="1")
-        ttk.Entry(arow, textvariable=self.alpha_var, width=10).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(arow,
-                  text="(1 = 整数阶; 0<α<1 为分数阶 Caputo 系统。也可直接在方程"
-                       "左端写 D^0.9 x = ... / dx/dt^0.9 = ...)",
-                  foreground="#666").pack(side=tk.LEFT)
-
-        ttk.Label(f, text="参数取值:").pack(anchor=tk.W, pady=(8, 0))
-        self.param_frame = ttk.Frame(f)
-        self.param_frame.pack(fill=tk.X)
-
-        icf = ttk.Frame(f)
-        icf.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(icf, text="初值 (每行一组, 多组则画在一起):").pack(anchor=tk.W)
-        self.ic_text = tk.Text(icf, height=3, font=("Consolas", 11))
-        self.ic_text.pack(fill=tk.X)
-
-        tf = ttk.Frame(f)
-        tf.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(tf, text="积分时长 T:").pack(side=tk.LEFT)
-        self.t_end_var = tk.StringVar(value="300")
-        ttk.Entry(tf, textvariable=self.t_end_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="采样点数:").pack(side=tk.LEFT, padx=(12, 0))
-        self.npts_var = tk.StringVar(value="14000")
-        ttk.Entry(tf, textvariable=self.npts_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="只画时间区间:").pack(side=tk.LEFT, padx=(12, 0))
-        self.plot_t0_var = tk.StringVar(value="")
-        ttk.Entry(tf, textvariable=self.plot_t0_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="~").pack(side=tk.LEFT)
-        # 结束时间默认跟随积分时长(轨迹的最后一个时间点);
-        # 用户一旦手动改过, 就不再被T 的后续改动覆盖。
-        self.plot_t1_var = tk.StringVar(value=self.t_end_var.get())
-        self._plot_t1_manual = False
-        self._t1_syncing = False          # 程序化回填标记, 防止被当成用户编辑
-        ttk.Entry(tf, textvariable=self.plot_t1_var, width=8).pack(side=tk.LEFT, padx=4)
-        # 时序图纵轴上下留白(比例系数 k, 留白=k*(变量振幅); 默认0=现行方案)
-        yf = ttk.Frame(f)
-        yf.pack(fill=tk.X, pady=(2, 0))
-        ttk.Label(yf, text="时序图上下留白:").pack(side=tk.LEFT)
-        self.ts_ypad_var = tk.StringVar(value="0")
-        ttk.Entry(yf, textvariable=self.ts_ypad_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(yf, text="(×振幅, 默认0=现行; 负=裁切)").pack(side=tk.LEFT)
-
-        def _t1_edited(*_a):
-            if not self._t1_syncing:
-                self._plot_t1_manual = True
-
-        def _t_changed(*_a):
-            if not self._plot_t1_manual:
-                self._t1_syncing = True
-                try:
-                    self.plot_t1_var.set(self.t_end_var.get().strip())
-                finally:
-                    self._t1_syncing = False
-
-        self.plot_t1_var.trace_add("write", _t1_edited)
-        self.t_end_var.trace_add("write", _t_changed)
-
- # ---------- 图片尺寸: 长度 / 宽度 / DPI ----------
-        sf = ttk.LabelFrame(f, text="图片尺寸")
-        sf.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(sf, text="长度:").grid(row=0, column=0, sticky=tk.W, pady=2)
-        self.fig_w_var = tk.StringVar(value="500")
-        ttk.Entry(sf, textvariable=self.fig_w_var, width=7).grid(
-            row=0, column=1, sticky=tk.W, padx=4)
-        ttk.Label(sf, text="宽度:").grid(row=0, column=2, sticky=tk.W,
-                                         padx=(10, 0))
-        self.fig_h_var = tk.StringVar(value="400")
-        ttk.Entry(sf, textvariable=self.fig_h_var, width=7).grid(
-            row=0, column=3, sticky=tk.W, padx=4)
-        ttk.Label(sf, text="DPI:").grid(row=0, column=4, sticky=tk.W,
-                                        padx=(10, 0))
-        self.dpi_var = tk.StringVar(value="300")
-        ttk.Combobox(sf, textvariable=self.dpi_var, width=6,
-                     values=["100", "200", "300", "600"]).grid(
-            row=0, column=5, sticky=tk.W, padx=4)
-        ttk.Label(sf, text="长度/宽度: 版面尺寸(对应 Maple size=[500,400]);\n"
-                           "导出像素 = 尺寸×DPI/100, 如 500×400 @300dpi "
-                           "= 1500×1200 像素",
-                  foreground="#666", justify=tk.LEFT).grid(
-            row=1, column=0, columnspan=6, sticky=tk.W, pady=(2, 0))
-
-
-        nf = ttk.Frame(f)
-        nf.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(nf, text="模型简介 (保存到模型列表时一并记录, 可选):").pack(
-            anchor=tk.W)
-        self.note_text = tk.Text(nf, height=2, font=("Microsoft YaHei", 10),
-                                 wrap=tk.WORD)
-        self.note_text.pack(fill=tk.X)
-
-        # 底部信息行: 紧跟在「模型简介」下方、高度收窄, 不挤占上方输入区
-        info_row = ttk.Frame(f)
-        info_row.pack(fill=tk.X, pady=(8, 0))
-
-        info_l = ttk.Frame(info_row)
-        info_l.pack(side=tk.LEFT, fill=tk.X)
-        ttk.Label(info_l, text="系统信息:", foreground="#555").pack(anchor=tk.W)
-        self.sys_info = tk.Text(info_l, height=8, width=40,
-                                font=("Consolas", 10),
-                                relief=tk.FLAT, bg="#f6f6f6")
-        self.sys_info.pack(fill=tk.X)
-        self.sys_info.configure(state=tk.DISABLED)
-
-        info_r = ttk.Frame(info_row)
-        info_r.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 0))
-        ttk.Label(info_r, text="分析结果 (解析后自动计算):",
-                  foreground="#555").pack(anchor=tk.W)
-        self.eq_info = tk.Text(info_r, height=8, width=46, font=("Consolas", 10),
-                               relief=tk.FLAT, bg="#f6f6f6", fg="#8a1f1f")
-        self.eq_info.pack(anchor=tk.W)   # 宽度随内容自适应, 不再横向撑满
-        self.eq_info.configure(state=tk.DISABLED)
 
        
     # ------------------------------------------------------------------
@@ -2469,16 +2334,16 @@ class App(tk.Tk):
         if getattr(self, "_sys_file_path", None):
             self._sys_file_path = None
             self._sync_preset_entry()
-        self.eq_text.delete("1.0", tk.END)
-        self.eq_text.insert("1.0", "\n".join(p.equations))
-        self.var_var.set(", ".join(p.variables))
-        self.alpha_var.set(f"{getattr(p, 'alpha', 1.0):g}")
-        self.ic_text.delete("1.0", tk.END)
-        self.ic_text.insert("1.0", ", ".join(f"{v:g}" for v in p.ic))
+        self.sys.eq_text.delete("1.0", tk.END)
+        self.sys.eq_text.insert("1.0", "\n".join(p.equations))
+        self.sys.var_var.set(", ".join(p.variables))
+        self.sys.alpha_var.set(f"{getattr(p, 'alpha', 1.0):g}")
+        self.sys.ic_text.delete("1.0", tk.END)
+        self.sys.ic_text.insert("1.0", ", ".join(f"{v:g}" for v in p.ic))
         # 换预设即重置绘图区间, 终点重新跟随新的积分时长
-        self._plot_t1_manual = False
-        self.plot_t0_var.set("")
-        self.t_end_var.set(f"{p.t_end:g}")
+        self.sys._plot_t1_manual = False
+        self.sys.plot_t0_var.set("")
+        self.sys.t_end_var.set(f"{p.t_end:g}")
         if p.scan_param:
             self.bf_param_var.set(p.scan_param)
             self.le_param_var.set(p.scan_param)
@@ -2501,9 +2366,9 @@ class App(tk.Tk):
         if p.note:
             self._log(f"[预设] {p.name}: {p.note}")
         if getattr(self, "note_text", None) is not None:
-            self.note_text.delete("1.0", tk.END)
+            self.sys.note_text.delete("1.0", tk.END)
             if p.note:
-                self.note_text.insert("1.0", p.note)
+                self.sys.note_text.insert("1.0", p.note)
 
     def _warmup_kernels_bg(self):
         """后台预编译当前系统的 numba 核, 消除首次 Lyapunov/积分的 JIT 等待。
@@ -2611,10 +2476,10 @@ class App(tk.Tk):
             pc_val = 0.0
         pc_rec = self.pc_rec_var.get().strip() or varnames[0]
         try:
-            t_end = float(self.t_end_var.get())
+            t_end = float(self.sys.t_end_var.get())
         except Exception:
             t_end = 300.0
-        note = self.note_text.get("1.0", tk.END).strip()
+        note = self.sys.note_text.get("1.0", tk.END).strip()
 
         p = models.Preset(
             name=name, equations=eqs, variables=varnames, params=params,
@@ -2753,16 +2618,16 @@ class App(tk.Tk):
             self._log("[识别] 方程中没有自由参数(可把某个系数改写成参数名)")
 
     def _rebuild_param_entries(self, names, old):
-        for w in self.param_frame.winfo_children():
+        for w in self.sys.param_frame.winfo_children():
             w.destroy()
         self.param_vars = {}
         if not names:
-            ttk.Label(self.param_frame, text="(无)",
+            ttk.Label(self.sys.param_frame, text="(无)",
                       foreground="#888").pack(anchor=tk.W)
             return
         for i, nm in enumerate(names):
             r, c = divmod(i, 4)
-            cell = ttk.Frame(self.param_frame)
+            cell = ttk.Frame(self.sys.param_frame)
             cell.grid(row=r, column=c, sticky=tk.W, padx=(0, 14), pady=2)
             ttk.Label(cell, text=nm + " =").pack(side=tk.LEFT)
             var = tk.StringVar(value=old.get(nm, "1.0"))
@@ -2862,20 +2727,20 @@ class App(tk.Tk):
                          else params[0])
 
     def _set_info(self, text):
-        self.sys_info.configure(state=tk.NORMAL)
-        self.sys_info.delete("1.0", tk.END)
-        self.sys_info.insert("1.0", text)
-        self.sys_info.configure(state=tk.DISABLED)
+        self.sys.sys_info.configure(state=tk.NORMAL)
+        self.sys.sys_info.delete("1.0", tk.END)
+        self.sys.sys_info.insert("1.0", text)
+        self.sys.sys_info.configure(state=tk.DISABLED)
 
     def _set_eq_info(self, text):
-        self.eq_info.configure(state=tk.NORMAL)
-        self.eq_info.delete("1.0", tk.END)
-        self.eq_info.insert("1.0", text)
+        self.sys.eq_info.configure(state=tk.NORMAL)
+        self.sys.eq_info.delete("1.0", tk.END)
+        self.sys.eq_info.insert("1.0", text)
         # 宽度随内容自适应: 取最长行的显示宽度 (汉字按 2 计), 限制在 [20, 110]
         lines = text.splitlines() or [""]
         width = max((sum(2 if ord(ch) > 0x2E7F else 1 for ch in l)
                      for l in lines), default=20)
-        self.eq_info.configure(width=max(20, min(width + 2, 110)))
+        self.sys.eq_info.configure(width=max(20, min(width + 2, 110)))
         # 「稳定性分析」页的镜像(该页可能尚未构建, 故先判存在)
         mirror = getattr(self, "eq_info_mirror", None)
         if mirror is not None:
@@ -2884,7 +2749,7 @@ class App(tk.Tk):
             mirror.insert("1.0", text)
             mirror.configure(width=max(20, min(width + 2, 110)))
             mirror.configure(state=tk.DISABLED)
-        self.eq_info.configure(state=tk.DISABLED)
+        self.sys.eq_info.configure(state=tk.DISABLED)
 
     def _update_equilibria(self, system):
         """解析成功后计算平衡点并显示在「分析结果」栏
@@ -3890,11 +3755,11 @@ class App(tk.Tk):
     # 读取界面输入
     # ==================================================================
     def _get_equations(self):
-        txt = self.eq_text.get("1.0", tk.END)
+        txt = self.sys.eq_text.get("1.0", tk.END)
         return [ln.strip() for ln in txt.splitlines() if ln.strip()]
 
     def _get_varnames(self, n_eq):
-        raw = self.var_var.get().strip()
+        raw = self.sys.var_var.get().strip()
         names = [s.strip() for s in raw.replace(";", ",").split(",") if s.strip()]
         if not names:
             names = ["x", "y", "z", "w"][:n_eq]
@@ -3917,7 +3782,7 @@ class App(tk.Tk):
         return out
 
     def _get_ic_list(self):
-        txt = self.ic_text.get("1.0", tk.END)
+        txt = self.sys.ic_text.get("1.0", tk.END)
         out = []
         for ln in txt.splitlines():
             ln = ln.strip()
@@ -3934,7 +3799,7 @@ class App(tk.Tk):
 
     def _alpha_kw(self):
         """读取「阶数 α」输入框; α=1(或空)时不覆盖方程左端写出的阶数"""
-        txt = self.alpha_var.get().strip()
+        txt = self.sys.alpha_var.get().strip()
         if not txt:
             return {}
         try:
@@ -3959,8 +3824,8 @@ class App(tk.Tk):
         解析失败或数值非法时返回 None (使用各图默认尺寸)。
         """
         try:
-            w = float(self.fig_w_var.get())
-            h = float(self.fig_h_var.get())
+            w = float(self.sys.fig_w_var.get())
+            h = float(self.sys.fig_h_var.get())
             if w <= 0 or h <= 0:
                 return None
             return (w / 100.0, h / 100.0)
@@ -4066,11 +3931,11 @@ class App(tk.Tk):
 
         return AnalysisConfig(
             ic_list=self._get_ic_list(),
-            t_end=f(self.t_end_var, 300.0),
-            n_points=i(self.npts_var, 14000),
-            plot_t0=opt_f(self.plot_t0_var),
-            plot_t1=opt_f(self.plot_t1_var),
-            ts_ypad=f(self.ts_ypad_var, 0.0),
+            t_end=f(self.sys.t_end_var, 300.0),
+            n_points=i(self.sys.npts_var, 14000),
+            plot_t0=opt_f(self.sys.plot_t0_var),
+            plot_t1=opt_f(self.sys.plot_t1_var),
+            ts_ypad=f(self.sys.ts_ypad_var, 0.0),
             do_time=self.do_time.get(),
             do_phase2d=self.do_phase2d.get(),
             do_phase3d=self.do_phase3d.get(),
@@ -4153,7 +4018,7 @@ class App(tk.Tk):
             boxdim_sat_frac=f(self.boxdim_sat_var, 0.35),
             outdir=self.outdir_var.get().strip() or DEFAULT_OUTDIR,
             save=self.save_var.get(),
-            dpi=i(self.dpi_var, 300),
+            dpi=i(self.sys.dpi_var, 300),
             fig_size=self._fig_size_inch(),
             style=self._collect_style(),
         )
@@ -4420,7 +4285,7 @@ class App(tk.Tk):
         if size:
             fig.set_size_inches(*size)
         try:
-            fig.savefig(path, dpi=int(self.dpi_var.get()), facecolor="white")
+            fig.savefig(path, dpi=int(self.sys.dpi_var.get()), facecolor="white")
             self._log(f"[另存] {path}")
         except Exception as exc:
             messagebox.showerror("保存失败", str(exc))
@@ -4453,7 +4318,7 @@ class App(tk.Tk):
         if not d:
             return
         try:
-            dpi = int(self.dpi_var.get())
+            dpi = int(self.sys.dpi_var.get())
         except Exception:
             dpi = 300
         size = self._fig_size_inch()
@@ -5285,13 +5150,13 @@ class App(tk.Tk):
             return
         self._sys_file_path = None
         self._sync_preset_entry()
-        self.eq_text.delete("1.0", tk.END)
-        self.var_var.set("x, y, z")
-        self.alpha_var.set("1")
-        self.ic_text.delete("1.0", tk.END)
-        self.ic_text.insert("1.0", "1, 1, 1")
-        self.note_text.delete("1.0", tk.END)
-        for w in self.param_frame.winfo_children():
+        self.sys.eq_text.delete("1.0", tk.END)
+        self.sys.var_var.set("x, y, z")
+        self.sys.alpha_var.set("1")
+        self.sys.ic_text.delete("1.0", tk.END)
+        self.sys.ic_text.insert("1.0", "1, 1, 1")
+        self.sys.note_text.delete("1.0", tk.END)
+        for w in self.sys.param_frame.winfo_children():
             w.destroy()
         self.param_vars = {}
         self.system = None
@@ -5360,24 +5225,24 @@ class App(tk.Tk):
         except Exception as exc:
             messagebox.showerror("打开失败", f"无法读取文件:\n{exc}")
             return False
-        self.eq_text.delete("1.0", tk.END)
-        self.eq_text.insert("1.0", "\n".join(eqs))
+        self.sys.eq_text.delete("1.0", tk.END)
+        self.sys.eq_text.insert("1.0", "\n".join(eqs))
         if varnames:
-            self.var_var.set(varnames)
+            self.sys.var_var.set(varnames)
         if alpha:
-            self.alpha_var.set(alpha)
+            self.sys.alpha_var.set(alpha)
         self.on_identify(keep_values=False)
         for k, v in params.items():
             if k in self.param_vars:
                 self.param_vars[k].set(v)
         if ics:
-            self.ic_text.delete("1.0", tk.END)
-            self.ic_text.insert("1.0", ics)
+            self.sys.ic_text.delete("1.0", tk.END)
+            self.sys.ic_text.insert("1.0", ics)
         if t_end:
             # 换系统即视为重置绘图区间: 终点重新跟随新的积分时长
-            self._plot_t1_manual = False
-            self.plot_t0_var.set("")
-            self.t_end_var.set(t_end)
+            self.sys._plot_t1_manual = False
+            self.sys.plot_t0_var.set("")
+            self.sys.t_end_var.set(t_end)
         self._sys_file_path = path
         # 文件格式兼容: .dde/.pde 在缺少对应内核的版本仅可查看定义
         _ext = os.path.splitext(path)[1].lower()
@@ -5414,14 +5279,14 @@ class App(tk.Tk):
         return {
             "app": "DynAnaSys", "format": "dses/1",
             "version": _appver,
-            "variables": self.var_var.get().strip(),
-            "alpha": self.alpha_var.get().strip(),
+            "variables": self.sys.var_var.get().strip(),
+            "alpha": self.sys.alpha_var.get().strip(),
             "equations": eqs,
             "params": {k: v.get().strip()
                        for k, v in self.param_vars.items()},
             "ic": [s.strip() for s in
-                   self.ic_text.get("1.0", tk.END).split(",") if s.strip()],
-            "t_end": self.t_end_var.get().strip(),
+                   self.sys.ic_text.get("1.0", tk.END).split(",") if s.strip()],
+            "t_end": self.sys.t_end_var.get().strip(),
             "preset": self.preset_var.get(),
             "toggles": toggles,
         }
@@ -5463,17 +5328,17 @@ class App(tk.Tk):
             state = json.load(open(path, encoding="utf-8"))
             if state.get("app") != "DynAnaSys" or state.get("format") != "dses/1":
                 raise ValueError("不是有效的 DynAnaSys 会话文件")
-            self.var_var.set(state.get("variables", ""))
+            self.sys.var_var.set(state.get("variables", ""))
             a = state.get("alpha", "1")
-            self.alpha_var.set(a if a else "1")
-            self.eq_text.delete("1.0", tk.END)
-            self.eq_text.insert("1.0", "\n".join(state.get("equations", [])))
+            self.sys.alpha_var.set(a if a else "1")
+            self.sys.eq_text.delete("1.0", tk.END)
+            self.sys.eq_text.insert("1.0", "\n".join(state.get("equations", [])))
             self.preset_var.set(state.get("preset", ""))
             self._rebuild_param_entries(
                 list(state.get("params", {}).keys()), state.get("params", {}))
-            self.ic_text.delete("1.0", tk.END)
-            self.ic_text.insert("1.0", ", ".join(state.get("ic", [])))
-            self.t_end_var.set(str(state.get("t_end", "300")))
+            self.sys.ic_text.delete("1.0", tk.END)
+            self.sys.ic_text.insert("1.0", ", ".join(state.get("ic", [])))
+            self.sys.t_end_var.set(str(state.get("t_end", "300")))
             for t, val in state.get("toggles", {}).items():
                 v = getattr(self, t, None)
                 if v is not None:
@@ -5491,8 +5356,8 @@ class App(tk.Tk):
             raise ValueError("方程为空, 无可保存内容")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("# 动力系统定义 (dynanasys)\n")
-            fh.write(f"# 变量: {self.var_var.get().strip()}\n")
-            a_txt = self.alpha_var.get().strip()
+            fh.write(f"# 变量: {self.sys.var_var.get().strip()}\n")
+            a_txt = self.sys.alpha_var.get().strip()
             if a_txt:
                 try:
                     if abs(float(a_txt) - 1.0) > 1e-12:
@@ -5505,10 +5370,10 @@ class App(tk.Tk):
                 kv = ", ".join(f"{k}={v.get().strip()}"
                                for k, v in self.param_vars.items())
                 fh.write(f"# 参数: {kv}\n")
-            ic = self.ic_text.get("1.0", tk.END).strip()
+            ic = self.sys.ic_text.get("1.0", tk.END).strip()
             if ic:
                 fh.write(f"# 初值: {ic.splitlines()[0].strip()}\n")
-            fh.write(f"# 积分时长: {self.t_end_var.get().strip()}\n")
+            fh.write(f"# 积分时长: {self.sys.t_end_var.get().strip()}\n")
 
     def on_file_save(self):
         if not self._require_idle():
@@ -5687,7 +5552,7 @@ class App(tk.Tk):
             messagebox.showwarning("提示", str(exc))
             return
         try:
-            alpha = float(self.alpha_var.get().strip() or 1.0)
+            alpha = float(self.sys.alpha_var.get().strip() or 1.0)
         except ValueError:
             messagebox.showerror("错误", "阶数 α 取值不合法")
             return
