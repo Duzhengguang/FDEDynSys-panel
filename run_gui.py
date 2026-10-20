@@ -48,6 +48,7 @@ from dynanasys import complexity as _cx            # v2.6 复杂性分析
 from dynanasys.runner import export_trajectory_csv, export_poincare_csv, \
     export_lyapunov_csv
 from dynanasys.engine import CancelToken
+from dynanasys.gui_pyconsole import PyConsolePanel      # 通用计算页
 from dynanasys.gui_system import SystemPanel           # 系统定义页
 
 APP_TITLE = "DynAnaSys — 动力系统分析系统"
@@ -271,7 +272,7 @@ class App(tk.Tk):
         self._build_codim_tab(nb)        # 余维分岔 (Tier A, 路线图)
         self._build_homoclinic_tab(nb)   # 同宿 / 异宿轨检测 (Tier B, 路线图)   # v2.6: 复杂性分析(置于「绘图设置」之前)
         self._build_style_tab(nb)
-        self._build_pyconsole_tab(nb)    # 通用计算 (Python, 置于「绘图设置」之后)
+        self.pyc = PyConsolePanel(self, nb)   # 通用计算 (Python, 置于「绘图设置」之后)
 
         right = ttk.Frame(paned)
         paned.add(right, weight=1)
@@ -4188,8 +4189,8 @@ class App(tk.Tk):
                             btn.configure(state=tk.NORMAL)
                     self._log("[余维分岔] " + (txt.splitlines()[0] if txt else ""))
                 elif kind == "pybtnstate":
-                    self._py_btn_probing = False
-                    self._py_apply_btn_state(msg[1])
+                    self.pyc._py_btn_probing = False
+                    self.pyc._py_apply_btn_state(msg[1])
                 elif kind == "pyconsole":
                     res = msg[1]
                     out = []
@@ -4208,10 +4209,10 @@ class App(tk.Tk):
                         self._append_cx_figs(figs)
                     if not out:
                         out.append("（无输出）")
-                    self._py_write("\n".join(out) + "\n")
+                    self.pyc._py_write("\n".join(out) + "\n")
                     self._set_running(False)
-                    self.py_run_btn.configure(state=tk.NORMAL)
-                    self.py_stop_btn.configure(state=tk.DISABLED)
+                    self.pyc.py_run_btn.configure(state=tk.NORMAL)
+                    self.pyc.py_stop_btn.configure(state=tk.DISABLED)
                     self._log("[通用计算] " + ("成功" if res.get("ok") else "出错"))
                 elif kind == "homoclinic":
                     _, figs, txt = msg
@@ -4562,416 +4563,25 @@ class App(tk.Tk):
     # ==================================================================
     # 通用计算页签（Python 交互计算台）
     # ==================================================================
-    PY_CODE_FONT = ("Consolas", 10)
-    PY_OUT_FONT = ("Consolas", 10)
 
-    def _build_pyconsole_tab(self, nb):
-        """构建「通用计算」页签: 左侧代码编辑区 + 右侧两列功能按钮。
 
-        布局刻意做成"代码占主、按钮占辅": 代码区权重 3、按钮区权重 1。
-        按钮与 pyconsole.button_defs() 一一对应, 点击即把该功能的模板
-        插入光标处(Shift+点击 直接运行)。
-        """
-        from dynanasys import pyconsole as _pc
 
-        f = ttk.Frame(nb, padding=6)
-        nb.add(f, text="通用计算")
-        self.pyconsole_tab = f
-        self._py_session = None      # 懒建: 首次运行脚本时才建, 避免拖慢启动
-        self._py_file_path = None
 
-        ttk.Label(
-            f,
-            text="Python 通用计算窗口：支持标准库与已装的科学计算库"
-                 "（numpy / scipy / sympy / matplotlib 等）。"
-                 "运行产生的图不另开窗口，会并入右侧「分析结果 (点击查看)」列表。"
-                 "  快捷键：Ctrl+Enter 运行选中行，Ctrl+Shift+Enter 运行全部。",
-            foreground="#555", justify=tk.LEFT, wraplength=900
-        ).pack(anchor=tk.W, pady=(0, 6))
 
-        split = ttk.PanedWindow(f, orient=tk.HORIZONTAL)
-        split.pack(fill=tk.BOTH, expand=True)
 
-        # ---------------- 左：代码编辑 ----------------
-        left = ttk.Frame(split, padding=(0, 0, 6, 0))
-        split.add(left, weight=3)
 
-        bar = ttk.Frame(left)
-        bar.pack(fill=tk.X, pady=(0, 4))
-        self.py_run_btn = ttk.Button(bar, text="▶ 运行全部 (Ctrl+Shift+Enter)",
-                                     width=26, command=self.py_run_all)
-        self.py_run_btn.pack(side=tk.LEFT)
-        ttk.Button(bar, text="运行选中行", width=12,
-                   command=self.py_run_selection).pack(side=tk.LEFT, padx=(4, 0))
-        self.py_stop_btn = ttk.Button(bar, text="■ 中止", width=8,
-                                      state=tk.DISABLED, command=self.py_stop)
-        self.py_stop_btn.pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Button(bar, text="清空输出", width=9,
-                   command=self.py_clear_output).pack(side=tk.LEFT, padx=(12, 0))
-        ttk.Button(bar, text="重置会话", width=9,
-                   command=self.py_reset_session).pack(side=tk.LEFT, padx=(4, 0))
-        self.py_file_lbl = ttk.Label(bar, text="(未保存的脚本)",
-                                     foreground="#1565c0")
-        self.py_file_lbl.pack(side=tk.RIGHT)
 
-        code_wrap = ttk.Frame(left)
-        code_wrap.pack(fill=tk.BOTH, expand=True)
-        csb = ttk.Scrollbar(code_wrap, orient=tk.VERTICAL)
-        self.py_code = tk.Text(code_wrap, height=22, font=self.PY_CODE_FONT,
-                               wrap=tk.NONE, undo=True, yscrollcommand=csb.set,
-                               insertbackground="#000000")
-        csb.configure(command=self.py_code.yview)
-        self.py_code.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        csb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.py_code.bind("<Control-Return>", lambda e: self.py_run_selection())
-        self.py_code.bind("<Control-Shift-Return>", lambda e: self.py_run_all())
-        self.py_code.edit_modified(False)
-        self.py_code.bind("<<Modified>>", self._py_on_modified)
 
-        ttk.Label(left, text="输出 (stdout / stderr / 异常):").pack(
-            anchor=tk.W, pady=(6, 2))
-        out_wrap = ttk.Frame(left)
-        out_wrap.pack(fill=tk.BOTH, expand=False)
-        osb = ttk.Scrollbar(out_wrap, orient=tk.VERTICAL)
-        self.py_out = tk.Text(out_wrap, height=10, font=self.PY_OUT_FONT,
-                              wrap=tk.NONE, state=tk.DISABLED,
-                              yscrollcommand=osb.set)
-        osb.configure(command=self.py_out.yview)
-        self.py_out.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        osb.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # ---------------- 右：功能按钮（两列） ----------------
-        right = ttk.Frame(split, padding=(6, 0, 0, 0))
-        split.add(right, weight=1)
-        ttk.Label(right, text="功能按钮",
-                  foreground="#555").pack(anchor=tk.W)
-        ttk.Label(right, text="单击插入模板 / Shift+单击 直接运行",
-                  foreground="#888").pack(anchor=tk.W, pady=(0, 4))
 
-        btn_wrap = ttk.Frame(right)
-        btn_wrap.pack(fill=tk.BOTH, expand=True)
-        cols = 2
-        for c in range(cols):
-            btn_wrap.columnconfigure(c, weight=1, uniform="pybtn")
 
-        # 按钮可用性探测放到「首次切入本页」时再做, 避免把 17 次 import
-        # 探测算进主界面启动耗时。
-        self._py_btn_state = None
-        self._py_btn_probing = False
-        self.py_btn_lbl = ttk.Label(btn_wrap, text=f"共 {len(_pc.button_defs())} 项",
-                                    foreground="#2e7d32")
-        self.py_btn_lbl.grid(row=0, column=0, columnspan=cols,
-                             sticky=tk.W, pady=(0, 4))
 
-        self.py_buttons = {}
-        for i, (name, _mod, _tpl, tip) in enumerate(_pc.button_defs()):
-            r = 1 + i // cols
-            c = i % cols
-            # 先一律按"可用"外观建出来, 探测完再统一刷新配色
-            b = tk.Button(
-                btn_wrap, text=name, relief=tk.RAISED, bd=1,
-                font=("Consolas", 9, "bold"),
-                bg="#cfe3f7", fg="#0d3b66",
-                activebackground="#b5d4ee",
-                command=lambda n=name, ins=False: self.py_insert_template(n, ins),
-                width=15)
-            b.grid(row=r, column=c, sticky=tk.EW, padx=(0, 3), pady=1)
-            self._py_tip(b, tip)
-            b.bind("<Shift-Button-1>",
-                   lambda e, n=name: self.py_insert_template(n, True))
-            self.py_buttons[name] = b
 
-        # 用户切到本页时才探测(空闲期做, 不阻塞启动)
-        nb.bind("<<NotebookTabChanged>>", self._py_on_tab_shown, add="+")
 
-        self.py_code.insert("1.0", self._py_default_snippet())
-        self.py_code.edit_modified(False)
 
-    @staticmethod
-    def _py_tip(widget, text):
-        """极简 tooltip: 悬停 1 秒后弹出, 移开即消失（不引第三方 tooltip 库）。"""
-        tip_win = {"w": None, "after": None}
 
-        def show(_e=None):
-            hide()
-            def _show():
-                try:
-                    x = widget.winfo_rootx() + 12
-                    y = widget.winfo_rooty() + widget.winfo_height() + 2
-                    win = tk.Toplevel(widget)
-                    win.wm_overrideredirect(True)
-                    win.wm_geometry(f"+{x}+{y}")
-                    tk.Label(win, text=text, justify=tk.LEFT, wraplength=260,
-                             background="#ffffe0", relief=tk.SOLID, bd=1,
-                             font=("Microsoft YaHei", 9),
-                             padx=6, pady=3).pack()
-                    tip_win["w"] = win
-                except Exception:
-                    pass
-            tip_win["after"] = widget.after(900, _show)
 
-        def hide(_e=None):
-            if tip_win["after"]:
-                try:
-                    widget.after_cancel(tip_win["after"])
-                except Exception:
-                    pass
-                tip_win["after"] = None
-            if tip_win["w"]:
-                try:
-                    tip_win["w"].destroy()
-                except Exception:
-                    pass
-                tip_win["w"] = None
 
-        widget.bind("<Enter>", show, add="+")
-        widget.bind("<Leave>", hide, add="+")
-
-    @staticmethod
-    def _py_default_snippet():
-        return (
-            "# ===== 通用计算 · DynAnaSys =====\n"
-            "# 支持全部 Python 功能；下列名字已预置, 可直接用:\n"
-            "#   np / numpy  数值计算        sp / sympy  符号计算\n"
-            "#   plt         绘图            integrate / linalg / optimize / signal\n"
-            "#   pi  e  inf  nan            console    (console.stopped 可用于中断)\n"
-            "#\n"
-            "# 画出的图会自动出现在右侧「分析结果 (点击查看)」列表中。\n"
-            "\n"
-            "import numpy as np\n"
-            "import matplotlib.pyplot as plt\n"
-            "\n"
-            "x = np.linspace(0, 4*np.pi, 400)\n"
-            "plt.plot(x, np.sin(x), label='sin x')\n"
-            "plt.plot(x, np.cos(x), label='cos x')\n"
-            "plt.xlabel('x'); plt.ylabel('y'); plt.legend(); plt.grid(True)\n"
-            "plt.suptitle('示例曲线')\n"
-            "plt.show()\n"
-            "print('hello, 通用计算')\n")
-
-    # ------------------------------------------------------------------
-    # 通用计算：模板插入 / 运行 / 输出
-    # ------------------------------------------------------------------
-    def _py_ensure_session(self):
-        """懒建计算会话(首次真正使用时)。启动阶段不建, 免得预载科学库。"""
-        if getattr(self, "_py_session", None) is None:
-            from dynanasys import pyconsole as _pc
-            self._py_session = _pc.PySession()
-        return self._py_session
-
-    def _py_on_tab_shown(self, _event=None):
-        """切到「通用计算」页时才探测按钮可用性(只做一次)。
-
-        ⚠ 后台线程**绝不能**直接调 self.after()/任何 Tk 方法 —— Tk 不是线程
-        安全的, Windows 上会在主线程处理 Tcl 事件时直接闪退。故这里与本项目
-        其余计算一致: 线程只往 msgq 投递, 由主线程 _poll 统一消费。
-        """
-        if getattr(self, "_py_btn_state", None) is not None:
-            return
-        if getattr(self, "_py_btn_probing", False):
-            return                      # 防重入: 探测期间再切页不再起新线程
-        try:
-            if self.nb.select() != str(self.pyconsole_tab):
-                return
-        except Exception:
-            return
-        from dynanasys import pyconsole as _pc
-
-        self._py_btn_probing = True
-
-        def work():
-            try:
-                state = _pc.button_state()
-            except Exception:
-                state = {}
-            self.msgq.put(("pybtnstate", state))
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _py_apply_btn_state(self, state):
-        """把探测结果刷到按钮配色与说明上(主线程执行)。"""
-        self._py_btn_state = state
-        avail = sum(1 for v in state.values() if v[0])
-        try:
-            self.py_btn_lbl.configure(text=f"共 {len(state)} 项 · 本机可用 {avail} 项")
-        except Exception:
-            pass
-        for name, b in (getattr(self, "py_buttons", {}) or {}).items():
-            ok, _tip = state.get(name, (True, ""))
-            try:
-                b.configure(bg="#cfe3f7" if ok else "#e8e8e8",
-                            fg="#0d3b66" if ok else "#8a8a8a")
-            except Exception:
-                pass
-
-    def py_insert_template(self, name, run_now=False):
-        """把某按钮对应的模板插入光标处; run_now=True 时插入后立即运行。"""
-        from dynanasys import pyconsole as _pc
-        tpl = next((t for n, _m, t, _ti in _pc.button_defs() if n == name), None)
-        if tpl is None:
-            return
-        self.py_code.insert(tk.INSERT, tpl.strip("\n") + "\n\n")
-        self.py_code.edit_modified(True)
-        self.py_code.see(tk.INSERT)
-        if run_now:
-            self.py_run_all()
-
-    def py_run_all(self, _event=None):
-        code = self.py_code.get("1.0", tk.END)
-        if not code.strip():
-            self._py_write("（脚本为空）")
-            return
-        self._py_dispatch(code)
-
-    def py_run_selection(self, _event=None):
-        """运行当前选中行; 若无选中, 则运行光标所在那一行(自动带缩进)。"""
-        try:
-            sel = self.py_code.get(tk.SEL_FIRST, tk.SEL_LAST)
-        except Exception:
-            sel = ""
-        if not sel.strip():
-            idx = self.py_code.index(tk.INSERT)
-            line = int(idx.split(".")[0])
-            start = f"{line}.0"
-            end = f"{line}.end"
-            sel = self.py_code.get(start, end)
-            indent = self.py_code.get(start, f"{line}.0")
-            sel = indent + sel.lstrip()
-        self._py_dispatch(sel)
-
-    def _py_dispatch(self, code):
-        """后台线程执行代码, 结果回主线程显示。"""
-        if not self._require_idle():
-            return
-        from dynanasys import pyconsole as _pc
-        session = self._py_ensure_session()
-
-        def work():
-            try:
-                res = _pc.run_code(session, code)
-            except Exception:
-                import traceback
-                res = {"stdout": "", "stderr": "", "ok": False,
-                       "error": traceback.format_exc(limit=6),
-                       "figs": [], "interrupted": False, "vars": 0}
-            self.msgq.put(("pyconsole", res))
-
-        self._set_running(True)
-        self.py_run_btn.configure(state=tk.DISABLED)
-        self.py_stop_btn.configure(state=tk.NORMAL)
-        self._py_write("▶ 运行中 …\n")
-        self.worker = threading.Thread(target=work, daemon=True)
-        self.worker.start()
-
-    def py_stop(self):
-        s = getattr(self, "_py_session", None)
-        if s is not None:
-            s.request_stop()
-        self._py_write("（已请求中止；请在脚本循环里检查 console.stopped）\n")
-
-    def py_clear_output(self):
-        self.py_out.configure(state=tk.NORMAL)
-        self.py_out.delete("1.0", tk.END)
-        self.py_out.configure(state=tk.DISABLED)
-
-    def py_reset_session(self):
-        self._py_ensure_session().reset()
-        self._py_write("会话已重置（命名空间回到初始预置库）\n")
-
-    def _py_write(self, text):
-        self.py_out.configure(state=tk.NORMAL)
-        self.py_out.insert(tk.END, text)
-        self.py_out.see(tk.END)
-        self.py_out.configure(state=tk.DISABLED)
-
-    def _py_on_modified(self, _event=None):
-        """内容改动 -> 文件标题标 *; 同时把 Ctrl+S 导向脚本保存。"""
-        if not self.py_code.edit_modified():
-            return
-        if self._py_file_path:
-            base = os.path.basename(self._py_file_path)
-            self.py_file_lbl.configure(text=("● " if self._py_file_path else "") + base)
-        else:
-            self.py_file_lbl.configure(text="(未保存的脚本) *")
-
-    # ------------------------------------------------------------------
-    # 通用计算：py 文件的 新建 / 打开 / 保存 / 另存为
-    # ------------------------------------------------------------------
-    def py_file_new(self):
-        if not self._require_idle():
-            return
-        self.py_code.delete("1.0", tk.END)
-        self.py_code.insert("1.0", self._py_default_snippet())
-        self.py_code.edit_reset()
-        self.py_code.edit_modified(False)
-        self._py_file_path = None
-        self.py_file_lbl.configure(text="(未保存的脚本)")
-        self.py_clear_output()
-        self._py_write("已新建脚本\n")
-
-    def py_file_open(self):
-        if not self._require_idle():
-            return
-        path = filedialog.askopenfilename(
-            title="打开 Python 脚本",
-            initialdir=_example_dir(),
-            filetypes=[("Python 脚本", "*.py"),
-                       ("所有文件", "*.*")])
-        if not path:
-            return
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                text = fh.read()
-        except Exception as exc:
-            messagebox.showerror("打开失败", f"无法读取文件:\n{exc}")
-            return
-        self.py_code.delete("1.0", tk.END)
-        self.py_code.insert("1.0", text)
-        self.py_code.edit_reset()
-        self.py_code.edit_modified(False)
-        self._py_file_path = path
-        self.py_file_lbl.configure(text=os.path.basename(path))
-        self._log(f"[通用计算] 已打开: {path}")
-
-    def py_file_save(self):
-        if not self._require_idle():
-            return
-        if not self._py_file_path:
-            self.py_file_save_as()
-            return
-        try:
-            with open(self._py_file_path, "w", encoding="utf-8",
-                      newline="\n") as fh:
-                fh.write(self.py_code.get("1.0", tk.END))
-        except Exception as exc:
-            messagebox.showerror("保存失败", str(exc))
-            return
-        self.py_code.edit_modified(False)
-        self.py_file_lbl.configure(text=os.path.basename(self._py_file_path))
-        self._log(f"[通用计算] 已保存: {self._py_file_path}")
-
-    def py_file_save_as(self):
-        if not self._require_idle():
-            return
-        path = filedialog.asksaveasfilename(
-            title="另存为 Python 脚本",
-            initialdir=_example_dir(),
-            initialfile="script.py",
-            defaultextension=".py",
-            filetypes=[("Python 脚本", "*.py"),
-                       ("所有文件", "*.*")])
-        if not path:
-            return
-        try:
-            with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(self.py_code.get("1.0", tk.END))
-        except Exception as exc:
-            messagebox.showerror("保存失败", str(exc))
-            return
-        self.py_code.edit_modified(False)
-        self._py_file_path = path
-        self.py_file_lbl.configure(text=os.path.basename(path))
-        self._log(f"[通用计算] 已保存: {path}")
 
     # ==================================================================
     # 主界面菜单栏 (文件 / 编辑 / 计算 / 作图 / 帮助)
@@ -5000,15 +4610,15 @@ class App(tk.Tk):
         m_file.add_separator()
         m_py = tk.Menu(m_file, tearoff=0, font=self.MENU_FONT)
         m_py.add_command(label="新建 py 文件", accelerator="Ctrl+Alt+N",
-                         command=self.py_file_new)
+                         command=lambda _m="py_file_new": self.pyc.file_new())
         m_py.add_command(label="打开 py 文件…", accelerator="Ctrl+Alt+O",
-                         command=self.py_file_open)
+                         command=lambda _m="py_file_open": self.pyc.file_open())
         m_py.add_separator()
         m_py.add_command(label="保存 py 文件", accelerator="Ctrl+Alt+S",
-                         command=self.py_file_save)
+                         command=lambda _m="py_file_save": self.pyc.file_save())
         m_py.add_command(label="另存为 py 文件…",
                          accelerator="Ctrl+Alt+Shift+S",
-                         command=self.py_file_save_as)
+                         command=lambda _m="py_file_save_as": self.pyc.file_save_as())
         m_file.add_cascade(label="Python 脚本", menu=m_py)
         m_file.add_separator()
         m_file.add_command(label="退出", accelerator="Ctrl+Q",

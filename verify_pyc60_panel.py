@@ -68,10 +68,12 @@ def main():
                      and n.name == "PyConsolePanel"), None)
         pm = sorted(f.name for f in pcls.body
                     if isinstance(f, ast.FunctionDef)) if pcls else []
-        for m in ("build", "_write", "dispatch", "insert_template",
+        # ⚠️ 只 _py_* 系列保持原名(接缝与测试按原名找);
+        #   py_* 系列已去掉前缀, 见 RENAME 表。
+        for m in ("build", "_py_write", "_py_dispatch", "insert_template",
                   "file_new", "file_open", "file_save", "file_save_as",
                   "run_all", "run_selection", "clear_output",
-                  "reset_session", "on_modified", "stop"):
+                  "reset_session", "_py_on_modified", "py_stop"):
             check(f"PyConsolePanel.{m} 存在", m in pm)
         # staticmethod 必须保留装饰器(剥离会导致多一个 self 位置参数)
         check("_py_tip 仍是 staticmethod",
