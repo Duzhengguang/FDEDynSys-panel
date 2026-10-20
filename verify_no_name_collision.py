@@ -22,6 +22,7 @@ python verify_no_name_collision.py --all         # 扫四版
 from __future__ import annotations
 
 import ast
+import re
 import os
 import pathlib
 import sys
@@ -303,6 +304,32 @@ for tag, root in targets:
             print(f"        - self.{k}()  L{lines[:3]}", flush=True)
     else:
         check("无失效的 self.方法调用", True, "")
+
+    # ②b 面板里不该直接用 msgq / worker（应走基类的 self.put / self.app.worker）
+    #     2026-10-20 dynsys60 实测: 面板里写 self.msgq.put(...) ->
+    #     AttributeError: 'PyConsolePanel' object has no attribute 'msgq';
+    #     写 self.worker = Thread(...) -> property 'worker' has no setter。
+    #     这类错**只有真走到那条路径**才炸, py_compile 与前三类检测都查不出。
+    _bad_msgq = []
+    _pkg0 = root / "dynanasys"
+    if _pkg0.is_dir():
+        for _f in sorted(_pkg0.glob("gui_*.py")):
+            _txt = _f.read_text(encoding="utf-8")
+            for _i, _ln in enumerate(_txt.split("\n"), 1):
+                _st = _ln.strip()
+                if _st.startswith("#"):
+                    continue
+                if re.search(r"\bself\.msgq\b", _ln):
+                    _bad_msgq.append(f"{_f.name}:{_i} self.msgq")
+                if re.search(r"(?<!app\.)\bself\.worker\s*=", _ln):
+                    _bad_msgq.append(f"{_f.name}:{_i} self.worker=")
+    if _bad_msgq:
+        check("面板不直用 msgq/worker", False,
+              f"{len(_bad_msgq)} 处: {_bad_msgq[:3]}")
+        for _x in _bad_msgq[:8]:
+            print(f"        - {_x}", flush=True)
+    else:
+        check("面板不直用 msgq/worker", True, "用基类 self.put / self.app.worker")
 
     # ③ 未导入即使用的名字 —— **必须扫全部面板模块**, 不只 run_gui.py。
     #    2026-10-20 实测: gui_pyconsole / gui_bifurcation 都漏了

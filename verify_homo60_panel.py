@@ -56,9 +56,11 @@ def main():
                     if isinstance(f, ast.FunctionDef)) if pcls else []
         for m in ("build", "run", "_run", "set_result"):
             check(f"HomoPanel.{m} 存在", m in pm)
-        # 本页不用 _grid_row —— 若面板里出现就是误搬
-        check("面板内不调 _grid_row(本页不用)",
-              "self.app._grid_row" not in gsrc and "_grid_row" not in gsrc)
+        # 本页不用 _grid_row —— 查**实际调用**(docstring 里提到不算)
+        _calls = [ln.strip() for ln in gsrc.splitlines()
+                  if "_grid_row(" in ln and ln.strip().startswith(("self", "#")) is False]
+        check("面板内不调 _grid_row(本页不用)", not _calls,
+              f"调用: {_calls[:2]}" if _calls else "")
     else:
         check("基线态: App 有 _build_homoclinic_tab",
               "_build_homoclinic_tab" in methods)

@@ -234,7 +234,7 @@ class PyConsolePanel(Panel):
                 state = _pc.button_state()
             except Exception:
                 state = {}
-            self.msgq.put(("pybtnstate", state))
+            self.put(("pybtnstate", state))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -253,14 +253,14 @@ class PyConsolePanel(Panel):
                 res = {"stdout": "", "stderr": "", "ok": False,
                        "error": traceback.format_exc(limit=6),
                        "figs": [], "interrupted": False, "vars": 0}
-            self.msgq.put(("pyconsole", res))
+            self.put(("pyconsole", res))
 
         self.app._set_running(True)
         self.py_run_btn.configure(state=tk.DISABLED)
         self.py_stop_btn.configure(state=tk.NORMAL)
         self._py_write("▶ 运行中 …\n")
-        self.worker = threading.Thread(target=work, daemon=True)
-        self.worker.start()
+        self.app.worker = threading.Thread(target=work, daemon=True)
+        self.app.worker.start()
 
     @staticmethod
     def _py_default_snippet():
