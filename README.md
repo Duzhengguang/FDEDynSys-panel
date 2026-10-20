@@ -6,7 +6,8 @@
 
 ## 版本特性
 
-- **v2.16.0（当前）**：- **庞加莱穿越改用三次 Hermite 事件定位** —— 用区间两端的解析导数做 Hermite 插值 + 向量化 Newton 迭代求穿越时刻，定位精度由 O(dt²) 升至 O(dt⁴)；全程向量化，未影响既有性能。`poincare_section` 新增 `event` 参数可选 hermite/linear。 **工程地基** —— 四版各自纳入 git 版本控制（含 .gitignore 排除产物）；新增 pytest 测试套件（`pytest tests/`，秒级冒烟 + 数值标定分层）；新增 GitHub Actions 持续集成（smoke 必过 + full 全量两段式）。
+- **v2.17.0（当前）**：GUI 面板化完成 —— `run_gui.py` 由单文件巨型类（App 161 方法 / ~6000 行）拆分为 11 个面板模块，App 收敛为 99 方法、`run_gui.py` 3466 行；按「谁拥有这个状态」拆分，跨页签共享的 `_grid_row` 与样式出口（`_collect_style` / `scatter_style` / `pl_colors` + 回填 `set_scatter_style` / `set_pl_colors`）保留；对外接口零变化，10 个面板行为锁定测试 + 数值逐点比对（maxdiff=0）全绿。
+- **v2.16.0**：- **庞加莱穿越改用三次 Hermite 事件定位** —— 用区间两端的解析导数做 Hermite 插值 + 向量化 Newton 迭代求穿越时刻，定位精度由 O(dt²) 升至 O(dt⁴)；全程向量化，未影响既有性能。`poincare_section` 新增 `event` 参数可选 hermite/linear。 **工程地基** —— 四版各自纳入 git 版本控制（含 .gitignore 排除产物）；新增 pytest 测试套件（`pytest tests/`，秒级冒烟 + 数值标定分层）；新增 GitHub Actions 持续集成（smoke 必过 + full 全量两段式）。
 - **v2.15.0**
 - **v2.11.1**：B5/B6 状态标注同步 —— 「同宿 / 异宿轨检测」页路线图中 DDE / PDE-lite 两项由「本版本不包含 · 需 dynsys13」改为「已由 dynsys13 (4.0) 提供」（引擎已由 4.0 落地并经解析真值标定）；`.dde/.pde` 文件打开提示同步指向 dynsys13 (4.0)。
 - **v2.11.0**：A1 · FDE 严格延续落地 —— Keller 伪弧长延拓 + 牛顿校正严格追踪平衡点分支（可越过折点），逐点按 Matignon 判据算临界阶数 α*(μ)=min 2|arg λ|/π，即 (μ,α) 平面分岔曲线，替代几何采样式 α 扫描；折点 / 分支点 / Hopf 点(α*=1) / α 分岔点(α*(μ)=α) 四类均用 Illinois 假位法精确定位。解析真值：三次折叠两折点精确到 1e-6；径向 Hopf 的 Hopf 点 μ=0、l1=−2；α 分岔参数族 μ_cross=1/tan(απ/2)（α=0.9 得 0.1583844403）；α=1 退化验证与 normalform 一致。dynsys12 / dynsys13 同步。
