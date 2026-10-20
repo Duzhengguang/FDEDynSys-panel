@@ -85,8 +85,14 @@ def main():
         check("App 侧不再直摸 pc_color_var", "self.pc_color_var" not in src)
         check("App 侧走 scatter_style() 出口",
               "self.analysis.scatter_style()" in src)
-        check("App 侧走 set_scatter_style() 出口",
-              "self.analysis.set_scatter_style(" in src)
+        # 导入路径(本页样式回填)在 gui_style.py 的 StylePanel.load_into_widgets,
+        # 不再留在 run_gui.py —— 故查 gui_style.py 而非 src。
+        gp_style = os.path.join(_ROOT, "dynanasys", "gui_style.py")
+        gssrc = open(gp_style, encoding="utf-8").read() \
+            if os.path.exists(gp_style) else ""
+        check("样式导入经 set_scatter_style() 出口",
+              "set_scatter_style(" in gssrc
+              and "self.app.analysis" in gssrc)
         # ⚠️ num() 收的是**变量对象**, 不是 .get 方法
         check("num() 收变量对象(不是 .get 方法)",
               "num(a.pc_size_var, None)" in gsrc

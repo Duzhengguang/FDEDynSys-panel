@@ -83,8 +83,14 @@ def main():
         # App 侧须走样式出口
         check("App 侧走 pl_colors() 出口",
               "self.ext.pl_colors()" in src)
-        check("App 侧走 set_pl_colors() 出口",
-              "self.ext.set_pl_colors(" in src)
+        # 导入路径(本页样式回填)在 gui_style.py 的 StylePanel.load_into_widgets,
+        # 不再留在 run_gui.py —— 故查 gui_style.py 而非 src。
+        gp_style = os.path.join(_ROOT, "dynanasys", "gui_style.py")
+        gssrc = open(gp_style, encoding="utf-8").read() \
+            if os.path.exists(gp_style) else ""
+        check("样式导入经 set_pl_colors() 出口",
+              "set_pl_colors(" in gssrc
+              and "self.app.ext" in gssrc)
     else:
         check("基线态: App 有 _build_ext_tab", "_build_ext_tab" in methods)
 
