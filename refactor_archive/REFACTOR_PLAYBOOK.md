@@ -604,6 +604,45 @@ m_py.add_command(label="新建 py 文件", accelerator="Ctrl+Alt+N",
 
 ---
 
+## 18. ⚠️ 坑 14：面板里**不能**直接用 `self.msgq` / `self.worker`
+
+基类 `Panel`（`dynanasys/gui_panel.py`）的共享状态接口是**刻意设计**的：
+
+| 正确用法 | 说明 |
+|---|---|
+| `self.put(payload)` | worker → 主线程的**唯一通道**（转发 `app.msgq.put`） |
+| `self.app.worker = Thread(...)` | 占用全局 worker 槽位 |
+| `self.app.worker.start()` | 启动 |
+| `self.claim_worker()` | 抢占槽位（已被占用返回 False） |
+| `self.token` | 只读 property（转发 `app.token`） |
+| `self.log(msg)` | 转发 `app._log` |
+
+**两个高频误用**（2026-10-20 dynsys60 实测，静态检查全绿、只有运行时才炸）：
+
+```python
+# ❌ AttributeError: 'XxxPanel' object has no attribute 'msgq'
+self.msgq.put(("homoclinic", [], txt))
+
+# ❌ AttributeError: property 'worker' of 'XxxPanel' object has no setter
+self.worker = threading.Thread(target=..., daemon=True)
+self.worker.start()
+```
+
+**为什么静态检查查不出**：
+`self.msgq` / `self.worker` 在面板文件里语法完全合法，
+`verify_no_name_collision` 的四类检测都管不到。
+
+**已加第五类检测**（`verify_no_name_collision.py`）：
+「面板不直用 msgq/worker」—— 扫 `dynanasys/gui_*.py`，
+命中 `self.msgq` 或 `(?<!app\.)\bself\.worker\s*=` 即报 FAIL。
+**反向验证**：注入 → 报 FAIL；还原 → PASS。
+
+**根治**：搬迁脚本的 `APP_DEPS` 里**不要**列 `msgq` / `worker` ——
+它们该走基类。面板里若出现 `self.msgq` / `self.worker =`，
+在脚本里统一改写成 `self.put(...)` / `self.app.worker = ...`。
+
+---
+
 ## 11. 提交信息模板
 
 ```
