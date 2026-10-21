@@ -926,10 +926,13 @@ class App(tk.Tk):
                     cb.set(params[0])
 
         # 引擎③ 分支延拓: 延续参数下拉 + 解析成功后启用按钮
-        _cb = getattr(self, "cont_param", None)
-        if _cb is not None and params and _cb.get() not in params:
-            _cb.set(params[0])
-        _cbtn = getattr(self, "cont_btn", None)
+        _cb = getattr(self, "ocont_param", None)
+        if _cb is not None and params:
+            if list(_cb.cget("values")) != list(params):
+                _cb.configure(values=list(params))
+            if _cb.get() not in params:
+                _cb.set(params[0])
+        _cbtn = getattr(self, "ocont_btn", None)
         if _cbtn is not None and params:
             _cbtn.configure(state=tk.NORMAL)
         # A4 双参数扫描: 默认错开选两个不同参数
