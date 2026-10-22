@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""DynAnaSys —— 通用动力系统分析工具包 (Dynamic Analysis System)
+"""FDEDynSys —— 分数阶微分方程动力系统（DynAnaSys 系列工具包）
 
 五层结构:
     parser     方程字符串 -> 向量化数值右端函数 + 解析 Jacobian

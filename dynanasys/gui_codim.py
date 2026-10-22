@@ -81,7 +81,7 @@ class CodimPanel(Panel):
 
         # ---------------- A1 · FDE 严格延续 ----------------
         a1 = ttk.LabelFrame(f, text="A1 · FDE 严格延续（α 分岔预测–校正延续）"
-                                    "（分数阶版本 · 已实现）")
+                                    "（分数阶微分方程 · 已实现）")
         a1.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(
             a1,

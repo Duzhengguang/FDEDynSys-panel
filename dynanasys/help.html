@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DynAnaSys 使用帮助（分数阶 v2.19.0）</title>
+<title>FDEDynSys 使用帮助（DynAnaSys · 分数阶微分方程动力系统）</title>
 <style>
   :root{
     --bg:#f7f8fa; --panel:#ffffff; --ink:#1f2933; --muted:#6b7785;
@@ -81,8 +81,8 @@
 
 <main id="top">
 <header>
-  <h1>DynAnaSys 动力系统分析系统 — 使用帮助</h1>
-  <div class="sub">分数阶版本（v2.19.0）· 支持 2–6 维分数阶（Caputo, 0&lt;α≤1）系统</div>
+  <h1>FDEDynSys 分数阶微分方程动力系统 — 使用帮助</h1>
+  <div class="sub">DynAnaSys · 分数阶微分方程动力系统（FDE）· 支持 2–6 维分数阶（Caputo, 0&lt;α≤1）系统</div>
 </header>
 
 <p class="box">本帮助涵盖：界面与各控件含义、菜单功能、系统方程（整数阶 + <b>分数阶</b>）的输入方式、
@@ -145,7 +145,7 @@
   <tr><td>积分时长 T / 采样点数</td><td>同整数阶（默认 300 / 14000）。</td></tr>
   <tr><td>只画时间区间</td><td>只显示该时段（如 <code>50~200</code>），积分仍跑满 T；
     <b>时序图 x 轴同步收缩到该区间</b>（越界自动夹到 <code>[0, T]</code>）。</td></tr>
-  <tr><td>图片尺寸 / 模型简介 / 系统信息 / 分析结果</td><td>同整数阶版本。</td></tr>
+  <tr><td>图片尺寸 / 模型简介 / 系统信息 / 分析结果</td><td>同 ODEDynSys（常微分方程动力系统）。</td></tr>
 </table>
 
 <h3>2.2 分析设置</h3>
@@ -544,7 +544,7 @@ dz/dt  = x*y - c*z
 <h2 id="tips">七、进阶技巧</h2>
 <ul>
   <li><b>α 分岔</b>：分岔图扫描参数选 α，观察阶数变化如何改变动力学（混沌↔周期）。</li>
-  <li><b>临界阶数 α*</b>：用分数阶稳定性看「降到多少阶系统才失稳」，这是整数阶版本没有的视角。</li>
+  <li><b>临界阶数 α*</b>：用分数阶稳定性看「降到多少阶系统才失稳」，这是常微分方程动力系统（ODEDynSys）没有的视角。</li>
   <li><b>多组初值叠加</b>：初值框写多行，不同颜色看吸引子结构。</li>
   <li><b>跳过瞬态</b>：「只画时间区间」如 <code>50~200</code>，积分仍跑满 T；
       时序图横轴同步收缩到该区间。</li>
@@ -579,7 +579,7 @@ dz/dt  = x*y - c*z
 <p>「绘图设置」点「恢复默认」即可。</p>
 
 <footer>
-  DynAnaSys 动力系统分析系统 · 分数阶版本 v2.19.0 · © 2026 动力系统课题组<br>
+  DynAnaSys 动力系统分析系统 · FDEDynSys v2.19.0 · © 2026 动力系统课题组<br>
   帮助文档位于 dynanasys 文件夹内的 <code>help.html</code>，可用浏览器直接打开。
 </footer>
 </main>
