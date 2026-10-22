@@ -1518,6 +1518,7 @@ class App(tk.Tk):
             pc_direction=self.pc_dir_var.get(),
             pc_record_var=self.pc_rec_var.get(),
             pc_as_map=(self.pc_mode_var.get() == "返回映射"),
+            pc_multi_ic=self.analysis.pc_multi_ic.get(),
             bf_param=self.bf_param_var.get(),
             bf_start=f(self.bf_start_var, 0.0),
             bf_end=f(self.bf_end_var, 6.0),

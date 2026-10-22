@@ -284,6 +284,15 @@ class AnalysisPanel(Panel):
         ttk.Label(pf, text="(颜色留空=跟随配色方案, 大小留空=内置默认)",
                   foreground="#666").grid(row=10, column=0, columnspan=2,
                                           sticky=tk.W, pady=(2, 0))
+        # 多初值: 默认不勾选 ⇒ 只用第一组初值(与旧版逐点一致);
+        # 勾选后「建模」页初值框里每行一组, 各自算一遍庞加莱并叠加成一张图
+        # (各组按配色方案循环取色 + 图例, 与分岔图同一套逻辑)。
+        self.pc_multi_ic = tk.BooleanVar(value=False)
+        ttk.Checkbutton(pf, text="多初值", variable=self.pc_multi_ic).grid(
+            row=11, column=0, sticky=tk.W, pady=(2, 0))
+        ttk.Label(pf, foreground="#666", wraplength=300,
+                  text="勾选后各组初值分别绘制, 配色循环+图例").grid(
+            row=11, column=1, sticky=tk.W, pady=(2, 0))
 
         # ---------- 分岔 (右栏) ----------
         bf = ttk.LabelFrame(rightcol, text="分岔图")
