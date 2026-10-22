@@ -665,8 +665,14 @@ class App(tk.Tk):
             try:
                 scan_range = (float(self.bf_start_var.get()),
                               float(self.bf_end_var.get()))
-            except Exception:
-                pass
+            except (ValueError, tk.TclError) as exc:
+                # ⚠️ 原来静默回退 (0.0, 6.0) ⇒ 用户以为自定义扫描区间被存下来了,
+                #    之后载入该模型会扫错区间。这里显式报错并中止保存。
+                messagebox.showerror(
+                    "设置错误",
+                    f"扫描区间必须是数字(起止值无法解析: {exc})；"
+                    f"已中止保存, 请修正后重试")
+                return
 
         pc_var = self.pc_plane_var.get().strip() or "z"
         try:
@@ -1857,7 +1863,19 @@ class App(tk.Tk):
                     self._set_running(False)
         except queue.Empty:
             pass
-        self.after(120, self._poll)
+        except Exception as exc:
+            # ⚠️ 一次异常绝不能杀死结果通道: 任何非 queue.Empty 的异常若穿透,
+            #    末尾的 after 就不再调度 ⇒ 此后所有后台结果无人消费
+            #    (按钮永久卡灰、进度条永远转圈), 且打包版无控制台时用户
+            #    完全看不到任何线索。这里写日志 + 弹窗, 但绝不中断续命。
+            import traceback
+            self._log("[内部错误] " + traceback.format_exc(limit=4))
+            try:
+                messagebox.showerror("内部错误", f"结果处理失败:\n{exc}")
+            except Exception:
+                pass
+        finally:
+            self.after(120, self._poll)
 
     def _log(self, msg):
         self.log.configure(state=tk.NORMAL)
