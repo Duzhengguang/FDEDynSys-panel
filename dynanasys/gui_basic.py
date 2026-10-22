@@ -208,8 +208,8 @@ class BasicPanel(Panel):
         if not txt.strip():
             messagebox.showinfo("复制", "结果区为空, 请先点上面的按钮计算")
             return
-        self.clipboard_clear()
-        self.clipboard_append(txt)
+        self.app.clipboard_clear()
+        self.app.clipboard_append(txt)
         self.app._log("[稳定性分析] 结果已复制到剪贴板")
 
     def jacobian(self):

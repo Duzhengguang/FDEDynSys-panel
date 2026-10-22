@@ -564,7 +564,7 @@ class App(tk.Tk):
             self._warmup_kernels_bg()
         if p.note:
             self._log(f"[预设] {p.name}: {p.note}")
-        if getattr(self, "note_text", None) is not None:
+        if getattr(self.sys, "note_text", None) is not None:
             self.sys.note_text.delete("1.0", tk.END)
             if p.note:
                 self.sys.note_text.insert("1.0", p.note)
@@ -846,7 +846,7 @@ class App(tk.Tk):
         except Exception as exc:
             self.system = None
             self.state_lbl.configure(text="解析失败", foreground="#a00")
-            if getattr(self, "eq_info", None) is not None:
+            if getattr(self.sys, "eq_info", None) is not None:
                 self._set_eq_info("")
             if not silent:
                 messagebox.showerror("错误", str(exc))
@@ -872,7 +872,7 @@ class App(tk.Tk):
     def _refresh_choices(self):
         dim = len(self.var_list)
         # 图数随维度变化: 时序 n 张, 相平面 C(n,2) 张, 三维 C(n,3) 张
-        if getattr(self, "cb_fast", None):
+        if getattr(self.analysis, "cb_fast", None):
             n2 = dim * (dim - 1) // 2
             n3 = dim * (dim - 1) * (dim - 2) // 6 if dim >= 3 else 0
             self.analysis.cb_fast[0].configure(text=f"时序图 ({dim} 张)")
@@ -1459,7 +1459,7 @@ class App(tk.Tk):
             vals = []
             for j in range(nmax):
                 v = ""
-                for var, jj, k in getattr(self, "pw_style_cols", []):
+                for var, jj, k in getattr(self.ext, "pw_style_cols", []):
                     if jj == j and k == key:
                         v = var.get().strip()
                         break
@@ -1502,11 +1502,11 @@ class App(tk.Tk):
             do_phase3d=self.analysis.do_phase3d.get(),
             phase3d_triples=parse_triple_spec(
                 getattr(self, "var_list", []) or [],
-                getattr(self, "phase3d_spec_var", tk.StringVar()).get()),
+                getattr(self.analysis, "phase3d_spec_var", tk.StringVar()).get()),
             share_limits=(
-                None if getattr(self, "share_limits_var", tk.StringVar()).get()
+                None if getattr(self.analysis, "share_limits_var", tk.StringVar()).get()
                 == "各自自适应" else
-                getattr(self, "share_limits_var", tk.StringVar()).get()),
+                getattr(self.analysis, "share_limits_var", tk.StringVar()).get()),
             do_poincare=self.analysis.do_poincare.get(),
             do_bifurcation=self.analysis.do_bifurcation.get(),
             do_lyapunov=self.analysis.do_lyapunov.get(),
@@ -1802,24 +1802,21 @@ class App(tk.Tk):
                     self.prog["value"] = 100
                     self.prog_lbl.configure(text="完成")
                     self._set_running(False)
-                    if getattr(self, "cx_run_btn", None) is not None:
+                    if getattr(self.cx, "cx_run_btn", None) is not None:
                         self.cx.cx_run_btn.configure(state=tk.NORMAL)
-                    if getattr(self, "cx_stop_btn", None) is not None:
+                    if getattr(self.cx, "cx_stop_btn", None) is not None:
                         self.cx.cx_stop_btn.configure(state=tk.DISABLED)
                     self._log(("[复杂性分析] " if kind == "complexity"
                                else "[复杂性分析·扫描] ")
                               + (txt.splitlines()[0] if txt else ""))
                 elif kind == "codim":
                     _, figs, txt = msg
-                    self.codim.set_result(txt)
-                    if figs:
-                        self._append_cx_figs(figs)
-                    self._set_running(False)
-                    for b in ("codim_run_btn", "codim_run2_btn",
-                              "cont_run_btn"):
-                        btn = getattr(self, b, None)
-                        if btn is not None:
-                            btn.configure(state=tk.NORMAL)
+                    # 按钮归面板所有, 宿主 getattr(self, "codim_run_btn") 永远取不到 ——
+                    # 按钮复原必须由面板自己做, 否则永久卡在灰色不可用
+                    try:
+                        self.codim.on_result(txt, "ok", figs)
+                    finally:
+                        self._set_running(False)
                     self._log("[余维分岔] " + (txt.splitlines()[0] if txt else ""))
                 elif kind == "pybtnstate":
                     self.pyc._py_btn_probing = False

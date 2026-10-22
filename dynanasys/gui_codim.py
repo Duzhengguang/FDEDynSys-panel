@@ -41,6 +41,24 @@ class CodimPanel(Panel):
         super().__init__(app, parent)
         self.build(parent)
 
+    def on_result(self, text, status="ok", figs=None):
+        """收到 worker 结果后在主线程更新界面
+
+        ⚠️ 按钮复原**必须**放在面板里做: 本页三个按钮 (计算 l1 / 余维-2 扫描 /
+        开始延拓) 都属于面板, 宿主 run_gui.py 里那句
+        ``getattr(self, "codim_run_btn", None)`` 在面板化之后是死代码 ——
+        App 上根本没有这个属性, 取到 None, 按钮就永久卡在灰色不可用。
+        """
+        try:
+            self.codim_run_btn.configure(state=tk.NORMAL)
+            self.codim_run2_btn.configure(state=tk.NORMAL)
+            self.cont_run_btn.configure(state=tk.NORMAL)
+        except Exception:  # noqa: BLE001  控件还没建
+            pass
+        self.set_result(text)
+        if figs:
+            self.app._append_cx_figs(figs)
+
     def build(self, nb):
         """余维分岔页签 (Tier A)
 
@@ -242,12 +260,19 @@ class CodimPanel(Panel):
 
         self.app._set_running(True)
         btn.configure(state=tk.DISABLED)
-        self.app._log("=" * 60)
-        self.app._log("[余维分岔] " + ("计算 Hopf l1 …" if kind == "l1"
-                                  else f"扫描 {p1}×{p2} …"))
-        self.app.worker = threading.Thread(target=self._run,
-                                       args=(system, cfg), daemon=True)
-        self.app.worker.start()
+        # 线程若起不来, 必须把按钮与运行态复原 ——
+        # 否则「计算 l1 / 余维-2 扫描」会永久卡在灰色不可用
+        try:
+            self.app._log("=" * 60)
+            self.app._log("[余维分岔] " + ("计算 Hopf l1 …" if kind == "l1"
+                                      else f"扫描 {p1}×{p2} …"))
+            self.app.worker = threading.Thread(target=self._run,
+                                           args=(system, cfg), daemon=True)
+            self.app.worker.start()
+        except Exception:
+            btn.configure(state=tk.NORMAL)
+            self.app._set_running(False)
+            raise
 
     def _run(self, system, cfg):
         """后台线程: A3 算 l1 / A4 网格扫描余维-2 分岔"""

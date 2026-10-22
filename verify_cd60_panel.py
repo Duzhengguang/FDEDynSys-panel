@@ -72,7 +72,8 @@ def main():
         pm = sorted(f.name for f in pcls.body
                     if isinstance(f, ast.FunctionDef)) if pcls else []
         for m in ("build", "run", "_run", "parse_range", "parse_guess",
-                  "report_l1", "run_scan", "scan_figs", "set_result"):
+                  "report_l1", "run_scan", "scan_figs", "set_result",
+                  "on_result"):
             check(f"CodimPanel.{m} 存在", m in pm)
         check("面板内不调 _grid_row(本页不用)",
               "_grid_row(" not in gsrc.replace("self.app._grid_row(", ""))
