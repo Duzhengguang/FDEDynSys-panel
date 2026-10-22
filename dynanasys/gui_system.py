@@ -8,7 +8,7 @@
 
 ⚠️ 与 dynsys50 的差异（**不要照抄 1.0 的面板**）：
   · 有 `alpha_var`（分数阶阶次，1.0 无此控件）
-  · v1.18.0 起 `plot_t0_var` / `plot_t1_var` / `ts_ypad_var`（时序图显示参数）
+  · v2.19.0 起 `plot_t0_var` / `plot_t1_var` / `ts_ypad_var`（时序图显示参数）
     已迁至「基础性分析」页的 AnalysisPanel（对齐 dynsys50）。
     trace 仍在本页 `t_end_var` 上注册，驱动 AnalysisPanel 的右端回填。
 

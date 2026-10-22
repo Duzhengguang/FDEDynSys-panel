@@ -7,7 +7,7 @@
 ⚠️ 本版的实测差异（与 dynsys50 的 system 测试不同，故**不能照抄**）：
   · `t_end_var` 默认 **60**（预设加载时设的，不是源码里的 300）
   · 有 **`alpha_var`**（分数阶专属阶次，dynsys50 无此控件）
-  · v1.18.0: `plot_t0/plot_t1/ts_ypad` 已从 SystemPanel 迁至 AnalysisPanel
+  · v2.19.0: `plot_t0/plot_t1/ts_ypad` 已从 SystemPanel 迁至 AnalysisPanel
     （对齐 dynsys50），trace 仍在 SystemPanel.t_end_var 上注册
 """
 from __future__ import annotations
@@ -108,7 +108,7 @@ def main():
           f"cfg.t_end={t_cfg} 控件={t}")
 
     # ---- 5. 改 T 的联动语义（校准过）----
-    # v1.18.0: plot_t1 已随「时序图显示」迁至 AnalysisPanel,
+    # v2.19.0: plot_t1 已随「时序图显示」迁至 AnalysisPanel,
     # trace 仍在 SystemPanel.t_end_var 上注册 —— 此处跨面板验证联动。
     try:
         ana = app.analysis
