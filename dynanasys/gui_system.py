@@ -8,9 +8,9 @@
 
 ⚠️ 与 dynsys50 的差异（**不要照抄 1.0 的面板**）：
   · 有 `alpha_var`（分数阶阶次，1.0 无此控件）
-  · `plot_t0_var` / `plot_t1_var` / `ts_ypad_var`（时序图显示参数）
-    **仍在本页** —— dynsys50 已归位到基础分析页，dynsys60 未做。
-    这是版本差异，不在搬迁范围内。
+  · v1.18.0 起 `plot_t0_var` / `plot_t1_var` / `ts_ypad_var`（时序图显示参数）
+    已迁至「基础性分析」页的 AnalysisPanel（对齐 dynsys50）。
+    trace 仍在本页 `t_end_var` 上注册，驱动 AnalysisPanel 的右端回填。
 
 共用依赖（`_grid_row` 等）本页**不用**；`on_parse` / `on_identify` 是
 全局动作（多页共用），故经 `self.app.` 调用。
@@ -82,39 +82,8 @@ class SystemPanel(Panel):
         ttk.Label(tf, text="采样点数:").pack(side=tk.LEFT, padx=(12, 0))
         self.npts_var = tk.StringVar(value="14000")
         ttk.Entry(tf, textvariable=self.npts_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="只画时间区间:").pack(side=tk.LEFT, padx=(12, 0))
-        self.plot_t0_var = tk.StringVar(value="")
-        ttk.Entry(tf, textvariable=self.plot_t0_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="~").pack(side=tk.LEFT)
-        # 结束时间默认跟随积分时长(轨迹的最后一个时间点);
-        # 用户一旦手动改过, 就不再被T 的后续改动覆盖。
-        self.plot_t1_var = tk.StringVar(value=self.t_end_var.get())
-        self._plot_t1_manual = False
-        self._t1_syncing = False          # 程序化回填标记, 防止被当成用户编辑
-        ttk.Entry(tf, textvariable=self.plot_t1_var, width=8).pack(side=tk.LEFT, padx=4)
-        # 时序图纵轴上下留白(比例系数 k, 留白=k*(变量振幅); 默认0=现行方案)
-        yf = ttk.Frame(f)
-        yf.pack(fill=tk.X, pady=(2, 0))
-        ttk.Label(yf, text="时序图上下留白:").pack(side=tk.LEFT)
-        self.ts_ypad_var = tk.StringVar(value="0")
-        ttk.Entry(yf, textvariable=self.ts_ypad_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(yf, text="(×振幅, 默认0=现行; 负=裁切)").pack(side=tk.LEFT)
-
-        def _t1_edited(*_a):
-            if not self._t1_syncing:
-                self._plot_t1_manual = True
-
-        def _t_changed(*_a):
-            if not self._plot_t1_manual:
-                self._t1_syncing = True
-                try:
-                    self.plot_t1_var.set(self.t_end_var.get().strip())
-                finally:
-                    self._t1_syncing = False
-
-        self.plot_t1_var.trace_add("write", _t1_edited)
-        self.t_end_var.trace_add("write", _t_changed)
+        # 「只画时间区间 / 上下留白」已迁至「基础性分析」页(时序图显示框内),
+        # 与它们驱动的时序图开关同处一页(对齐 dyns50 版式)。
 
  # ---------- 图片尺寸: 长度 / 宽度 / DPI ----------
         sf = ttk.LabelFrame(f, text="图片尺寸")

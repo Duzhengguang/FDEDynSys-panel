@@ -123,31 +123,30 @@ class AnalysisPanel(Panel):
         f = ttk.Frame(nb, padding=8)
         nb.add(f, text="基础性分析")
 
-        # ---------- 本页专属 运行/停止(只跑本页勾选的分析项目) ----------
-        # 与旧的全局「运行分析」同一套机制(令牌/进度/日志/图件列表),
-        # 但运行范围收窄到本页 6 项, 不掺「扩展分析」页的 4 项。
-        arow = ttk.Frame(f)
-        arow.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(arow, text="本页分析:", foreground="#666").pack(side=tk.LEFT,
-                                                                  pady=4)
-        self.ana_run_btn = tk.Button(
-            arow, text="开始分析", command=self.run,
-            bg=self.app.RUN_BG, fg="white",
-            font=("Microsoft YaHei", 11, "bold"),
-            padx=14, pady=5, relief=tk.RAISED, cursor="hand2",
-            disabledforeground="white")
-        self.ana_run_btn.pack(side=tk.RIGHT)
+        # ---------- 分析项目: 左列快速项 / 右列慢速项 ----------
+        # 外层 brow: 左=分析项目框(内含「时序图显示」), 右=本页 运行/停止 按钮
+        brow = ttk.Frame(f)
+        brow.pack(fill=tk.X)
+        box = ttk.LabelFrame(brow, text="分析项目")
+        box.pack(side=tk.LEFT)
+
+        # 本页 运行/停止: 停止在左、开始在右, 位于「分析项目」框右侧
+        btncol = ttk.Frame(brow)
+        btncol.pack(side=tk.LEFT, anchor=tk.N, padx=(10, 0))
         self.ana_stop_btn = tk.Button(
-            arow, text="停止分析", command=self.app.on_stop,
+            btncol, text="停止分析", command=self.app.on_stop,
             bg="#9aa0a6", fg="white",
             font=("Microsoft YaHei", 11, "bold"),
             padx=10, pady=5, relief=tk.RAISED, cursor="hand2",
             state=tk.DISABLED, disabledforeground="white")
-        self.ana_stop_btn.pack(side=tk.RIGHT, padx=(0, 8))
-
-        # ---------- 分析项目: 左列快速项 / 右列慢速项 ----------
-        box = ttk.LabelFrame(f, text="分析项目")
-        box.pack(fill=tk.X)
+        self.ana_stop_btn.pack(side=tk.LEFT, padx=(0, 6))
+        self.ana_run_btn = tk.Button(
+            btncol, text="开始分析", command=self.run,
+            bg=self.app.RUN_BG, fg="white",
+            font=("Microsoft YaHei", 11, "bold"),
+            padx=14, pady=5, relief=tk.RAISED, cursor="hand2",
+            disabledforeground="white")
+        self.ana_run_btn.pack(side=tk.LEFT)
         self.do_time = tk.BooleanVar(value=True)
         self.do_phase2d = tk.BooleanVar(value=True)
         self.do_phase3d = tk.BooleanVar(value=True)
@@ -168,6 +167,52 @@ class AnalysisPanel(Panel):
             ttk.Checkbutton(box, text=slow[r][0],
                             variable=slow[r][1]).grid(row=r + 1, column=1,
                                                       sticky=tk.W)
+        # ---------- 时序图显示参数 (内嵌「分析项目」框内右侧, 对齐 dyns50) ----------
+        # 只画时间区间 / 上下留白 —— 二者都是时序图专属显示参数,
+        # 而时序图开关就在本框, 放一起才符合直觉(v1.18.0 从「系统定义」页迁入)。
+        # 结束时间默认跟随「系统定义」页的积分时长 T; 用户一旦手动改过
+        # 右端, 就不再被 T 的后续改动覆盖。
+        self.plot_t0_var = tk.StringVar(value="")
+        self.plot_t1_var = tk.StringVar(value=self.app.sys.t_end_var.get())
+        self._plot_t1_manual = False
+        self._t1_syncing = False          # 程序化回填标记, 防止被当成用户编辑
+        self.ts_ypad_var = tk.StringVar(value="0")
+        tsb = ttk.LabelFrame(box, text="时序图显示", padding=4)
+        tsb.grid(row=0, column=2, rowspan=4, sticky=tk.NW, padx=(18, 0))
+        _r = ttk.Frame(tsb)
+        _r.pack(fill=tk.X)
+        ttk.Label(_r, text="只画时间区间:").pack(side=tk.LEFT)
+        ttk.Entry(_r, textvariable=self.plot_t0_var, width=6).pack(
+            side=tk.LEFT, padx=(4, 2))
+        ttk.Label(_r, text="~").pack(side=tk.LEFT)
+        ttk.Entry(_r, textvariable=self.plot_t1_var, width=6).pack(
+            side=tk.LEFT, padx=(2, 0))
+        _r2 = ttk.Frame(tsb)
+        _r2.pack(fill=tk.X, pady=(4, 0))
+        ttk.Label(_r2, text="上下留白:").pack(side=tk.LEFT)
+        ttk.Entry(_r2, textvariable=self.ts_ypad_var, width=6).pack(
+            side=tk.LEFT, padx=(4, 0))
+        ttk.Label(_r2, text="(×振幅, 0=现行; 负=裁切)",
+                  foreground="#888").pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Label(tsb, text="右端默认跟随「系统定义」页的积分时长",
+                  foreground="#888", wraplength=170,
+                  justify=tk.LEFT).pack(anchor=tk.W, pady=(4, 0))
+
+        def _t1_edited(*_a):
+            if not self._t1_syncing:
+                self._plot_t1_manual = True
+
+        def _t_changed(*_a):
+            if not self._plot_t1_manual:
+                self._t1_syncing = True
+                try:
+                    self.plot_t1_var.set(self.app.sys.t_end_var.get().strip())
+                finally:
+                    self._t1_syncing = False
+
+        self.plot_t1_var.trace_add("write", _t1_edited)
+        self.app.sys.t_end_var.trace_add("write", _t_changed)
+
         # ---------- 自动保存图片 (移入分析项目, 默认关闭) ----------
         self.save_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(box, text="运行后自动保存图片（PNG + SVG，存到下方「输出」目录）",

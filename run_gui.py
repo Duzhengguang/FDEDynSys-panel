@@ -540,8 +540,8 @@ class App(tk.Tk):
         self.sys.ic_text.delete("1.0", tk.END)
         self.sys.ic_text.insert("1.0", ", ".join(f"{v:g}" for v in p.ic))
         # 换预设即重置绘图区间, 终点重新跟随新的积分时长
-        self.sys._plot_t1_manual = False
-        self.sys.plot_t0_var.set("")
+        self.analysis._plot_t1_manual = False
+        self.analysis.plot_t0_var.set("")
         self.sys.t_end_var.set(f"{p.t_end:g}")
         if p.scan_param:
             self.bf_param_var.set(p.scan_param)
@@ -1494,9 +1494,9 @@ class App(tk.Tk):
             ic_list=self._get_ic_list(),
             t_end=f(self.sys.t_end_var, 300.0),
             n_points=i(self.sys.npts_var, 14000),
-            plot_t0=opt_f(self.sys.plot_t0_var),
-            plot_t1=opt_f(self.sys.plot_t1_var),
-            ts_ypad=f(self.sys.ts_ypad_var, 0.0),
+            plot_t0=opt_f(self.analysis.plot_t0_var),
+            plot_t1=opt_f(self.analysis.plot_t1_var),
+            ts_ypad=f(self.analysis.ts_ypad_var, 0.0),
             do_time=self.analysis.do_time.get(),
             do_phase2d=self.analysis.do_phase2d.get(),
             do_phase3d=self.analysis.do_phase3d.get(),
@@ -2496,8 +2496,8 @@ class App(tk.Tk):
             self.sys.ic_text.insert("1.0", ics)
         if t_end:
             # 换系统即视为重置绘图区间: 终点重新跟随新的积分时长
-            self.sys._plot_t1_manual = False
-            self.sys.plot_t0_var.set("")
+            self.analysis._plot_t1_manual = False
+            self.analysis.plot_t0_var.set("")
             self.sys.t_end_var.set(t_end)
         self._sys_file_path = path
         # 文件格式兼容: .dde/.pde 在缺少对应内核的版本仅可查看定义

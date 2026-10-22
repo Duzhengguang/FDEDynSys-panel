@@ -7,9 +7,8 @@
 ⚠️ 本版的实测差异（与 dynsys50 的 system 测试不同，故**不能照抄**）：
   · `t_end_var` 默认 **60**（预设加载时设的，不是源码里的 300）
   · 有 **`alpha_var`**（分数阶专属阶次，dynsys50 无此控件）
-  · `_build_system_tab` 仍含 `plot_t0/plot_t1/ts_ypad`
-    （时序图显示参数**尚未归位**到基础分析页 —— dynsys50 已做归位，
-      本版未做，属版本差异，不在搬迁范围内）
+  · v1.18.0: `plot_t0/plot_t1/ts_ypad` 已从 SystemPanel 迁至 AnalysisPanel
+    （对齐 dynsys50），trace 仍在 SystemPanel.t_end_var 上注册
 """
 from __future__ import annotations
 
@@ -27,8 +26,7 @@ import run_gui as G  # noqa: E402
 PAGE = ("_build_system_tab",)
 WIDGETS = ("eq_text", "ic_text", "sys_info", "note_text", "eq_info",
            "param_frame", "t_end_var", "npts_var", "dpi_var",
-           "fig_w_var", "fig_h_var", "alpha_var", "var_var",
-           "plot_t0_var", "plot_t1_var", "ts_ypad_var")
+           "fig_w_var", "fig_h_var", "alpha_var", "var_var")
 
 _results = []
 
@@ -110,22 +108,23 @@ def main():
           f"cfg.t_end={t_cfg} 控件={t}")
 
     # ---- 5. 改 T 的联动语义（校准过）----
-    # 60 的 plot_t1 在**本页**，与 dynsys50 归位后不同：
-    # 这里锁定「未手动改过时跟随 T」这一基本行为即可。
+    # v1.18.0: plot_t1 已随「时序图显示」迁至 AnalysisPanel,
+    # trace 仍在 SystemPanel.t_end_var 上注册 —— 此处跨面板验证联动。
     try:
-        panel._plot_t1_manual = False
-        panel.t_end_var.set("888")
+        ana = app.analysis
+        ana._plot_t1_manual = False
+        app.sys.t_end_var.set("888")
         app.update()
         check("未手动改过时: 改 T 会带动右端",
-              panel.plot_t1_var.get() == "888",
-              f"右端={panel.plot_t1_var.get()}")
-        panel.plot_t1_var.set("123")
+              ana.plot_t1_var.get() == "888",
+              f"右端={ana.plot_t1_var.get()}")
+        ana.plot_t1_var.set("123")
         app.update()
-        panel.t_end_var.set("999")
+        app.sys.t_end_var.set("999")
         app.update()
         check("手动改过后: 改 T 不覆盖用户填的右端",
-              panel.plot_t1_var.get() == "123",
-              f"右端={panel.plot_t1_var.get()}（应仍 123）")
+              ana.plot_t1_var.get() == "123",
+              f"右端={ana.plot_t1_var.get()}（应仍 123）")
     except Exception as exc:  # noqa: BLE001
         check("改 T 的联动", False, f"{type(exc).__name__}: {exc}")
 
