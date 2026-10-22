@@ -29,6 +29,26 @@ class SystemPanel(Panel):
     tag = "sys"
     prefix = "sys_"
 
+    def on_sys_kind(self):
+        """系统类型切换: 分数阶才启用阶数 α 输入框(与 3.0/4.0 同一套)
+
+        ⚠️ 方程左端写出的阶数始终优先 —— 这里只决定"能不能在 α 框里填阶数",
+        不会把 D^0.9 方程悄悄降级成 α=1。
+        """
+        if getattr(self, "sys_kind", None) is None:
+            return
+        if self.sys_kind.get() == "frac":
+            self.alpha_entry.config(state="normal")
+            self.alpha_entry.configure(foreground="#000")
+            self.alpha_hint.config(
+                text="(分数阶: 0<α<1, Caputo 导数 + PECE 积分。"
+                     "也可直接在方程左端写 D^0.9 x = ... / dx/dt^0.9 = ...)")
+        else:
+            self.alpha_var.set("1")
+            self.alpha_entry.config(state="disabled")
+            self.alpha_hint.config(
+                text="(整数阶: α 固定为 1。方程左端写的 D^0.9 仍然优先 —— "
+                     "要分数阶请选上面的「分数阶」)")
     def __init__(self, app, parent):
         super().__init__(app, parent)
         self.build(parent)
@@ -57,12 +77,29 @@ class SystemPanel(Panel):
         arow.pack(fill=tk.X, pady=(2, 0))
         ttk.Label(arow, text="阶数 α:").pack(side=tk.LEFT)
         self.alpha_var = tk.StringVar(value="1")
-        ttk.Entry(arow, textvariable=self.alpha_var, width=10).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(arow,
-                  text="(1 = 整数阶; 0<α<1 为分数阶 Caputo 系统。也可直接在方程"
-                       "左端写 D^0.9 x = ... / dx/dt^0.9 = ...)",
-                  foreground="#666").pack(side=tk.LEFT)
+        self.alpha_entry = ttk.Entry(arow, textvariable=self.alpha_var, width=10)
+        self.alpha_entry.pack(side=tk.LEFT, padx=4)
+        self.alpha_hint = ttk.Label(
+            arow,
+            text="(分数阶: 0<α<1, Caputo 导数 + PECE 积分。也可直接在方程"
+                 "左端写 D^0.9 x = ... / dx/dt^0.9 = ...)",
+            foreground="#666")
+        self.alpha_hint.pack(side=tk.LEFT)
+        # ---- 系统类型(整数阶 / 分数阶) ----
+        # 与 3.0/4.0 的「系统类型」单选同一套交互(2.0 无随机系统能力, 故两个选项)。
+        # ⚠️ 方程左端写出的阶数始终优先(同 3.0/4.0 规则) —— 这里只决定
+        #    "能不能在 α 框里填阶数", 不会把 D^0.9 方程降级成 α=1。
+        trow = ttk.Frame(f)
+        trow.pack(fill=tk.X, pady=(2, 0))
+        ttk.Label(trow, text="系统类型:").pack(side=tk.LEFT)
+        # 初值必须是 Radiobutton 的 value("frac"), 否则两个按钮都处于未选中态
+        self.sys_kind = tk.StringVar(value="frac")
+        for _text, _val in (("整数阶", "int"), ("分数阶", "frac")):
+            ttk.Radiobutton(trow, text=_text, value=_val,
+                            variable=self.sys_kind,
+                            command=self.on_sys_kind).pack(side=tk.LEFT,
+                                                           padx=(6, 0))
+        self.on_sys_kind()          # 初始化 α 输入框的禁用态
 
         ttk.Label(f, text="参数取值:").pack(anchor=tk.W, pady=(8, 0))
         self.param_frame = ttk.Frame(f)
