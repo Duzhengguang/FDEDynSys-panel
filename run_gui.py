@@ -3040,7 +3040,8 @@ class App(tk.Tk):
             "支持分数阶 2-6 维系统 (Caputo PECE, 0<α≤1) 的\n"
             "时序/相图/α 分岔/Matignon 稳定性分析\n\n"
             f"Python {sys.version.split()[0]}   {accel}\n"
-            "© 2026 动力系统课题组 杜争光")
+"© 2026 陇南师范学院 杜争光\n"
+            "人工智能辅助：WorkBuddy")
 
     def _show_text_dialog(self, title, text, width=92, height=26):
         """只读文本对话框(带复制按钮), 供计算类菜单项展示结果"""
