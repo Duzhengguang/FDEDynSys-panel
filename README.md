@@ -417,5 +417,5 @@ dynsys11/
 - 分数阶首次试跑：阶数取 0.95~0.99（记忆效应尚可承受），步长 0.02 量级、时长 100 上下即可看出拓扑，再逐步收紧；
 - 扩展分析里最贵的是吸引子盆与双参数扫描（按网格逐点积分），先用小网格（60×60、20×20）预览再加大；
   分数阶下这两个更慢（PECE 是 O(n²)），建议先降到最低网格试跑；
-- 自检：`python run_gui.py --selftest`（源码）或 `DynAnaSys.exe --selftest`（打包后），16 项（含 3 项分数阶检查项），日志写入 `selftest.log`；
+- 自检：`python run_gui.py --selftest`（源码）或 `FDEDynSys.exe --selftest`（打包后），16 项（含 3 项分数阶检查项），日志写入 `selftest.log`；
 - 专项标定：`python verify_slice.py`（轨迹切片与坐标轴，11 项）。
