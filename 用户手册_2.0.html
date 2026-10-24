@@ -57,6 +57,9 @@ li { margin: .25em 0; }
 }
 .nav a { margin-right: 14px; font-size: .9em; font-weight: 500; }
 .nav a.on { color: var(--accent); font-weight: 700; }
+.shot { display:block; width:100%; max-width:980px; border:1px solid var(--line);
+        border-radius:10px; margin:14px 0 4px; box-shadow:0 2px 12px rgba(15,23,42,.08); }
+.cap { color:var(--muted); font-size:13px; margin:0 0 14px; text-align:center; }
 </style>
 </head>
 <body>
@@ -143,6 +146,8 @@ python run_gui.py
 <p>出图后，点 <strong>「保存所有图片」</strong> 可把当前所有图一次性导出到指定文件夹（PNG + 同名 SVG）。</p>
 <hr />
 <h2 id="2">2. 界面总览</h2>
+<img class="shot" src="dynanasys/screenshots/overview.png" alt="FDEDynSys 主界面全景">
+<p class="cap">▲ 主界面全景（v2.19.0，预设「Rayleigh 振子」，系统类型选「分数阶」、阶数 α=1；已解析出 1 个平衡点）</p>
 <h3 id="21">2.1 十个页签</h3>
 <table>
 <thead>
