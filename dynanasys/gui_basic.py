@@ -141,6 +141,23 @@ class BasicPanel(Panel):
         ttk.Label(act, text=" 瞬态/采样时长/步长 沿用「基础性分析」页谱设置",
                   foreground="#666").pack(side=tk.LEFT)
 
+        # ---------- 收敛检验 (随采样时长 T) ----------
+        convf = ttk.Frame(lfx)
+        convf.grid(row=2, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
+        ttk.Label(convf, text="收敛 T_win:").pack(side=tk.LEFT)
+        self.basic_le_conv_wins_var = tk.StringVar(value="100,200,400,800")
+        tk.Entry(convf, textvariable=self.basic_le_conv_wins_var, width=18,
+                 relief=tk.GROOVE).pack(side=tk.LEFT, padx=(2, 4))
+        self.basic_le_conv_btn = tk.Button(convf, text="收敛检验 (随 T)",
+                                     bg="#6a1b9a", fg="white",
+                                     activebackground="#4a148c",
+                                     activeforeground="white",
+                                     relief=tk.FLAT, padx=10, cursor="hand2",
+                                     command=self.on_calc_le_convergence)
+        self.basic_le_conv_btn.pack(side=tk.LEFT)
+        ttk.Label(convf, text=" 自动校验 Liouville (ΣL=⟨∇·F⟩)",
+                  foreground="#666").pack(side=tk.LEFT)
+
         # ---------- Kaplan-Yorke 维数 ----------
         kf = ttk.LabelFrame(rightcol, text="Kaplan-Yorke 维数")
         kf.pack(fill=tk.X, pady=(8, 0))
@@ -193,6 +210,122 @@ class BasicPanel(Panel):
         """稳定性分析页 LE 定点计算入口 (结果写回该页 basic_lefix_result)"""
         self.app._run_le_fixed(self.app.basic_lefix_param_var, self.app.basic_lefix_vals_var,
                            self.basic_lefix_result, self.basic_lefix_btn)
+
+    # ==================================================================
+    # Lyapunov 谱收敛检验 (随采样时长 T) —— 评审人要求的可复现证据
+    # ==================================================================
+    def on_calc_le_convergence(self):
+        """收敛检验: 在多个 T_win 下各算一次 Lyapunov 谱, 看是否收敛 + Liouville 校验"""
+        import threading
+        from dynanasys import classify_lyapunov, CancelToken
+        if self.app.worker is not None and self.app.worker.is_alive():
+            messagebox.showwarning("提示", "有分析正在进行, 请先停止或等待完成")
+            return
+        system = self.app.on_parse()
+        if system is None:
+            return
+        # 分数阶 (0<α<1) 自本版起已支持 Lyapunov 指数谱: 统一入口
+        # engine.lyapunov_spectrum 自动转交 fengine (Caputo PECE +
+        # 变分方程 D^αΦ = JΦ + 分段重启 QR), 不再拦截分数阶系统。
+        # 注意: 分数阶 LE 是有限时间量, 收缩方向渐近 → 0,
+        # ΣL = ⟨∇·F⟩ 的 Liouville 强自检不适用 (结果中另行标注)。
+        raw = self.basic_le_conv_wins_var.get().replace("，", ",")
+        tws = []
+        for tok in [s for s in raw.split(",") if s.strip()]:
+            try:
+                v = float(tok)
+                if v <= 0:
+                    raise ValueError
+                tws.append(v)
+            except ValueError:
+                messagebox.showerror("设置错误", f"T_win '{tok}' 须为正数字")
+                return
+        if not tws:
+            messagebox.showwarning("提示", "请至少给一个 T_win, 如 100,200,400,800")
+            return
+        try:
+            t_trans = float(self.app.le_trans_var.get())
+            dt = float(self.app.le_dt_var.get())
+        except ValueError:
+            messagebox.showerror("设置错误", "瞬态时长/步长必须为数字")
+            return
+        ic_list = self.app._get_ic_list()
+        ic = ic_list[0] if ic_list else [0.95, 0.95, 0.0]
+
+        self.app.token = CancelToken()
+        self.app.token.set_progress_cb(lambda frac, msg: self.app.msgq.put(
+            ("progress", frac, msg)))
+        self.app._lefix_result_to("收敛检验中 …\n" + ", ".join(f"T={v:g}" for v in tws),
+                                  self.basic_lefix_result)
+        self.basic_le_conv_btn.configure(state=tk.DISABLED)
+        self.app._log(f"[LE 收敛] T_win={tws}, T_trans={t_trans:g}, dt={dt:g}")
+
+        def work():
+            from dynanasys import engine, plotting
+            try:
+                data = engine.lyapunov_convergence(
+                    system, tws, ic=ic, t_trans=t_trans, dt=dt,
+                    token=self.app.token)
+                lines = ["=== Lyapunov 谱收敛性检验 (随采样时长 T) ===",
+                         f"T_trans={t_trans:g}, dt={dt:g}, "
+                         f"ic=({', '.join(f'{v:g}' for v in ic)})", ""]
+                hdr = (f"{'T_win':>8} " +
+                       " ".join(f"L{k+1:>10}" for k in range(system.dim)) +
+                       f" {'ΣL':>10} {'⟨∇·F⟩':>10} {'|Δ|':>9}  判读")
+                lines.append(hdr)
+                lines.append("-" * len(hdr))
+                le_rows, avg_rows = [], []
+                for rec in data:
+                    if rec["le"] is None:
+                        lines.append(f"{rec['t_win']:>8.0f}  (失败/发散)")
+                        continue
+                    le = rec["le"]
+                    le_rows.append(le)
+                    avg_rows.append(rec["avg_div"])
+                    row = " ".join(f"{le[k]:>+10.4f}" for k in range(system.dim))
+                    ad = rec["avg_div"]
+                    ad_s = f"{ad:>+10.4f}" if ad == ad else f"{'nan':>10}"
+                    de = rec["liouville_err"]
+                    de_s = f"{abs(de):>9.4f}" if de == de else f"{'nan':>9}"
+                    kind, _ = classify_lyapunov(le)
+                    lines.append(f"{rec['t_win']:>8.0f} {row} "
+                                 f"{rec['sum_le']:>+10.4f} {ad_s} {de_s}  {kind}")
+                lines.append("")
+                ok = [r for r in data if r["le"] is not None]
+                if len(ok) >= 2:
+                    l1 = [r["le"][0] for r in ok]
+                    drift = max(l1) - min(l1)
+                    lines.append(
+                        f"收敛判读: L1 在所列 T 上漂移 {drift:+.4f}"
+                        f"({'已收敛' if drift < 0.01 else '仍漂移, 建议加长 T'}); "
+                        f"自治连续流必含一个精确零指数(沿流方向), "
+                        f"在排序谱中表现为某个 Lᵢ→0(对 3 维系统常是中间的 L2)。")
+                if getattr(system, "is_fractional", False):
+                    lines.append("注: 分数阶 (α<1) 收缩方向按 t^(−α) 代数衰减, "
+                                 "Σλᵢ = ⟨∇·F⟩ 的 Liouville 强自检不成立; "
+                                 "表中 ⟨∇·F⟩ 与 |Δ| 已置为 nan, 请勿据此判错。")
+                else:
+                    lines.append("Liouville 检验: Σλᵢ 与 ⟨∇·F⟩ 偏差 |Δ| 应 ≪ 1; "
+                                 "若偏大, 检查发散/积分步长。")
+                figs = []
+                if len(le_rows) >= 2:
+                    try:
+                        figs = plotting.plot_lyapunov_convergence(
+                            [r["t_win"] for r in ok],
+                            np.vstack(le_rows),
+                            avg_divs=np.array(avg_rows))
+                    except Exception as exc:
+                        lines.append(f"[绘图跳过] {exc}")
+                self.app.msgq.put(("leconv", "\n".join(lines), figs))
+            except RuntimeError as exc:
+                if "中止" in str(exc):
+                    self.app.msgq.put(("leconv", "[已中止] 收敛检验", []))
+                else:
+                    self.app.msgq.put(("leconv", f"[错误] {exc}", []))
+            except Exception as exc:
+                self.app.msgq.put(("leconv", f"[错误] {exc}", []))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def set_result(self, text):
         """把文本写入稳定性分析页的共用结果区(并留副本供「复制结果」)"""

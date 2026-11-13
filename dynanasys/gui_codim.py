@@ -95,6 +95,7 @@ class CodimPanel(Panel):
         self.cont_r_var = tk.StringVar()
         self.cont_guess_var = tk.StringVar()
         self.cont_ds_var = tk.StringVar(value="0.05")
+        self.cont_dsmax_var = tk.StringVar(value="0.01")
         self.cont_alpha_var = tk.StringVar()
         r1 = ttk.Frame(a1)
         r1.pack(anchor=tk.W, padx=6, pady=6)
@@ -108,6 +109,9 @@ class CodimPanel(Panel):
         ttk.Label(r1, text="弧长步长 ds:").pack(side=tk.LEFT)
         ttk.Entry(r1, textvariable=self.cont_ds_var, width=7).pack(
             side=tk.LEFT, padx=(2, 10))
+        ttk.Label(r1, text="最大步长 ds_max(空=不限):").pack(side=tk.LEFT)
+        ttk.Entry(r1, textvariable=self.cont_dsmax_var, width=7).pack(
+            side=tk.LEFT, padx=(2, 10))
         ttk.Label(r1, text="阶数 α(空=系统):").pack(side=tk.LEFT)
         ttk.Entry(r1, textvariable=self.cont_alpha_var, width=6).pack(
             side=tk.LEFT, padx=(2, 10))
@@ -120,7 +124,10 @@ class CodimPanel(Panel):
                                        command=self.on_cont_run)
         self.cont_run_btn.pack(side=tk.LEFT, padx=(4, 0))
         ttk.Label(a1, text="提示：终点要设在折点的**另一侧**，否则会在到达折点前"
-                           "就停下；分支折返后 μ 会重复取值，稳定段按延拓顺序给出。",
+                           "就停下；分支折返后 μ 会重复取值，稳定段按延拓顺序给出。\n"
+                           "「最大步长 ds_max」用来限制延拓步长的增长（步长每步放大 "
+                           "1.6 倍）：留空则只有十几点、α*(μ) 曲线呈折线；"
+                           "填 0.001 可得数百点，曲线光滑。",
                   foreground="#888").pack(anchor=tk.W, padx=6, pady=(0, 6))
 
         # ---------------- A3 · 正规型系数 ----------------
@@ -469,6 +476,21 @@ class CodimPanel(Panel):
                 raise ValueError("弧长步长 ds 必须为正")
             if ds0 > 0.5:
                 raise ValueError("弧长步长 ds 过大(>0.5)，建议 0.01~0.1")
+            # 最大弧长步长 ds_max(留空 = 不限): 延拓时步长每步放大 1.6 倍,
+            # 不设上限时点数很少(十几点), α*(μ) 曲线会有明显折线感;
+            # 设一个上限(如 0.001)可拿到数百点, 曲线光滑。
+            dsmax_txt = self.cont_dsmax_var.get().strip()
+            ds_max = None
+            if dsmax_txt:
+                try:
+                    ds_max = float(dsmax_txt)
+                except ValueError:
+                    raise ValueError(f"最大步长 ds_max 含非法数值: '{dsmax_txt}'")
+                if not (ds_max > 0):
+                    raise ValueError("最大步长 ds_max 必须为正")
+                if ds_max > ds0:
+                    raise ValueError(
+                        f"最大步长 ds_max({ds_max:g}) 不应大于弧长步长 ds({ds0:g})")
             a_txt = self.cont_alpha_var.get().strip()
             alpha = None
             if a_txt:
@@ -480,7 +502,8 @@ class CodimPanel(Panel):
                     raise ValueError("阶数 α 应在 (0, 1.5] 内")
             cfg = {"kind": "cont", "pname": pname,
                    "mu_start": mu_start, "mu_end": mu_end,
-                   "guess": guess, "ds0": ds0, "alpha": alpha}
+                   "guess": guess, "ds0": ds0, "ds_max": ds_max,
+                   "alpha": alpha}
         except ValueError as exc:
             messagebox.showwarning("FDE 严格延续", str(exc))
             return
@@ -503,7 +526,8 @@ class CodimPanel(Panel):
             res = _fc.continue_branch(
                 system, cfg["pname"], cfg["mu_start"], cfg["mu_end"],
                 cfg["guess"], alpha=cfg["alpha"], ds0=cfg["ds0"],
-                max_points=500,
+                ds_max=cfg.get("ds_max") or 0.5,
+                max_points=3000,
                 should_stop=(lambda: bool(token.cancelled)) if token else None)
             txt = _fc.report(res, system)
             figs = _fc.branch_figures(res)

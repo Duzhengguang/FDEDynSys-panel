@@ -87,6 +87,9 @@ class AnalysisPanel(Panel):
             "pc_marker": a.pc_marker_var.get().strip() or "点",
             "pc_color": self.pc_color_var.get().strip(),
             "pc_size": num(a.pc_size_var, None),
+            "pc_marker2": self.pc_marker2_var.get().strip(),
+            "pc_color2": self.pc_color2_var.get().strip(),
+            "pc_size2": num(self.pc_size2_var, None),
             "bf_marker": a.bf_marker_var.get().strip() or "圆圈",
             "bf_color": self.bf_color_var.get().strip(),
             "bf_size": num(a.bf_size_var, None),
@@ -96,6 +99,7 @@ class AnalysisPanel(Panel):
         }
 
     def set_scatter_style(self, pc_marker="点", pc_color="", pc_size=None,
+                          pc_marker2="", pc_color2="", pc_size2=None,
                           bf_marker="圆圈", bf_color="", bf_size=None,
                           bf_marker2="", bf_color2="", bf_size2=None):
         """样式载入时回填散点图样式"""
@@ -118,6 +122,9 @@ class AnalysisPanel(Panel):
         put(self.bf_marker2_var, bf_marker2)
         put(self.bf_color2_var, bf_color2)
         put(self.bf_size2_var, bf_size2)
+        put(self.pc_marker2_var, pc_marker2)
+        put(self.pc_color2_var, pc_color2)
+        put(self.pc_size2_var, pc_size2)
 
     def build(self, nb):
         f = ttk.Frame(nb, padding=8)
@@ -281,6 +288,25 @@ class AnalysisPanel(Panel):
                      values=_pl.COMMON_COLORS).grid(row=8, column=1,
                                                     sticky=tk.W)
         self.app._grid_row(pf, 9, "大小:", "pc_size", None, "", width=8)
+        # 初值点2 的散点样式 (v1.6.x 新增): 只作用于多初值时的第 2 组曲线,
+        # 且仅手动填写(非空)时生效; 三项都留空 = 沿用初值点1/内置默认
+        ttk.Label(pf, text="点型2:").grid(row=7, column=2, sticky=tk.W,
+                                          padx=(10, 0), pady=2)
+        self.pc_marker2_var = tk.StringVar(value="")   # 留空 = 同初值点1
+        ttk.Combobox(pf, textvariable=self.pc_marker2_var, width=10,
+                     values=list(_pl.SCATTER_MARKERS)).grid(
+            row=7, column=3, sticky=tk.W)
+        ttk.Label(pf, text="颜色2:").grid(row=8, column=2, sticky=tk.W,
+                                          padx=(10, 0), pady=2)
+        self.pc_color2_var = tk.StringVar(value="")    # 留空 = 跟随配色方案
+        ttk.Combobox(pf, textvariable=self.pc_color2_var, width=10,
+                     values=_pl.COMMON_COLORS).grid(row=8, column=3,
+                                                    sticky=tk.W)
+        ttk.Label(pf, text="大小2:").grid(row=9, column=2, sticky=tk.W,
+                                          padx=(10, 0), pady=2)
+        self.pc_size2_var = tk.StringVar(value="")     # 留空 = 内置默认
+        ttk.Entry(pf, textvariable=self.pc_size2_var, width=8).grid(
+            row=9, column=3, sticky=tk.W)
         ttk.Label(pf, text="(颜色留空=跟随配色方案, 大小留空=内置默认)",
                   foreground="#666").grid(row=10, column=0, columnspan=2,
                                           sticky=tk.W, pady=(2, 0))

@@ -76,8 +76,21 @@ class ComplexityPanel(Panel):
                   text="可随『运行分析』一起算, 也可在本页单独运行。",
                   foreground="#555").pack(anchor=tk.W, pady=(0, 6))
 
+        # ---------- 两栏布局 ----------
+        # 左栏: 数据源 / 积分采样设置 / 指标勾选
+        # 右栏: 嵌入参数 / 参数扫描 / 混沌量化补强(B8)
+        # (原先所有窗体竖排在左栏, 控件一多页面就拉得很长, 而右侧一直空着)
+        body = ttk.Frame(f)
+        body.pack(fill=tk.X)
+        body.columnconfigure(0, weight=2)
+        body.columnconfigure(1, weight=3)
+        leftcol = ttk.Frame(body)
+        leftcol.grid(row=0, column=0, sticky="nsew")
+        rightcol = ttk.Frame(body)
+        rightcol.grid(row=0, column=1, sticky="nsew")
+
         # ---------- 数据源 ----------
-        src = ttk.LabelFrame(f, text="数据源")
+        src = ttk.LabelFrame(leftcol, text="数据源")
         src.pack(fill=tk.X, pady=(0, 6))
         self.app._grid_row(src, 0, "数据源:", "cx_source",
                        ["变量 x(t)", "庞加莱返回映射"], "变量 x(t)", width=16)
@@ -99,7 +112,7 @@ class ComplexityPanel(Panel):
         self.app._grid_row(pset, 2, "符号轴 axis:", "cx_sym_axis", None, "0", width=6)
 
         # ---------- 积分设置 ----------
-        integ = ttk.LabelFrame(f, text="积分 / 采样设置")
+        integ = ttk.LabelFrame(leftcol, text="积分 / 采样设置")
         integ.pack(fill=tk.X, pady=(0, 6))
         self.app._grid_row(integ, 0, "瞬态时长:", "cx_ttrans", None, "50",
                        width=8, second_label="采样时长:",
@@ -107,7 +120,7 @@ class ComplexityPanel(Panel):
         self.app._grid_row(integ, 1, "步长 dt:", "cx_dt", None, "0.005", width=8)
 
         # ---------- 嵌入参数 ----------
-        emb = ttk.LabelFrame(f, text="嵌入参数 (仅信息论族)")
+        emb = ttk.LabelFrame(rightcol, text="嵌入参数 (仅信息论族)")
         emb.pack(fill=tk.X, pady=(0, 6))
         self.cx_auto = tk.BooleanVar(value=False)
         ttk.Checkbutton(emb, text="自动选取 m/τ (互信息+假近邻)",
@@ -120,7 +133,7 @@ class ComplexityPanel(Panel):
                        "cx_r", None, "", width=10)
 
         # ---------- 指标 ----------
-        met = ttk.LabelFrame(f, text="指标 (勾选要计算的项)")
+        met = ttk.LabelFrame(leftcol, text="指标 (勾选要计算的项)")
         met.pack(fill=tk.X, pady=(0, 6))
         self.cx_shannon = tk.BooleanVar(value=True)
         self.cx_pe = tk.BooleanVar(value=True)
@@ -141,7 +154,7 @@ class ComplexityPanel(Panel):
                 row=j // 4, column=j % 4, sticky=tk.W, padx=(0, 12))
 
         # ---------- 参数扫描 ----------
-        scf = ttk.LabelFrame(f, text="参数扫描 (可选, 画 指标-参数 曲线)")
+        scf = ttk.LabelFrame(rightcol, text="参数扫描 (可选, 画 指标-参数 曲线)")
         scf.pack(fill=tk.X, pady=(0, 6))
         self.cx_scan = tk.BooleanVar(value=False)
         ttk.Checkbutton(scf, text="启用参数扫描",
@@ -161,7 +174,8 @@ class ComplexityPanel(Panel):
                        second_key="cx_scan_n", second_default="40")
 
         # ---------- 混沌量化补强 (B8) ----------
-        b8 = ttk.LabelFrame(f, text="混沌量化补强 (B8): 关联维 D₂ / 0-1 混沌检验 / 替代数据")
+        b8 = ttk.LabelFrame(rightcol,
+                            text="混沌量化补强 (B8): 关联维 D₂ / 0-1 混沌检验 / 替代数据")
         b8.pack(fill=tk.X, pady=(0, 6))
         self.app._grid_row(b8, 0, "关联维 m_max:", "cx_d2_mmax", None, "12", width=6,
                        second_label="替代数据 n_sur:",

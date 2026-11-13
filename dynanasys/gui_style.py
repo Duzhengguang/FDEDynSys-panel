@@ -57,6 +57,7 @@ class StylePanel(Panel):
             font=self.style_font.get(),
             line_styles=self.style_linestyles.get(),
             legend_pos=self.style_legend_pos.get(),
+            legend_frame=self.style_legend_frame.get(),
             background=self.style_bg.get(),
             show_grid=bool(self.style_grid.get()),
             markers=bool(self.style_markers.get()),
@@ -97,6 +98,7 @@ class StylePanel(Panel):
             s.linestyle = _pl.SINGLE_LINESTYLES.get(ls) if ls else None
             lw = row["linewidth"].get().strip()
             s.linewidth = float(lw) if lw else None
+            s.legend_label = row["legend_label"].get().strip()  # 空=默认
             if i < len(st.series_styles):
                 st.series_styles[i] = s
         return st
@@ -221,6 +223,14 @@ class StylePanel(Panel):
             row=r, column=1, sticky=tk.W, padx=4)
 
         r += 1
+        ttk.Label(g, text="图例边框:").grid(row=r, column=0, sticky=tk.W)
+        self.style_legend_frame = tk.StringVar(value="无")
+        ttk.Combobox(g, textvariable=self.style_legend_frame, width=14,
+                     state="readonly",
+                     values=list(_pl.LEGEND_FRAMES.keys())).grid(
+            row=r, column=1, sticky=tk.W, padx=4)
+
+        r += 1
         ttk.Label(g, text="背景色:").grid(row=r, column=0, sticky=tk.W)
         self.style_bg = tk.StringVar(value="white")
         ttk.Combobox(g, textvariable=self.style_bg, width=14,
@@ -295,7 +305,7 @@ class StylePanel(Panel):
         # ===== 3. 图形设置(逐初值点) =====
         sl = ttk.LabelFrame(inner, text="图形设置 (逐初值点)")
         sl.pack(fill=tk.X, pady=(0, 6))
-        for c, h in enumerate(("初值点", "颜色", "线型", "粗细")):
+        for c, h in enumerate(("初值点", "颜色", "线型", "粗细", "字母")):
             ttk.Label(sl, text=h, foreground="#555",
                       font=("Microsoft YaHei", 9, "bold")).grid(
                 row=0, column=c, sticky=tk.W, padx=3)
@@ -409,6 +419,7 @@ class StylePanel(Panel):
         self.style_font.set(st.font)
         self.style_linestyles.set(st.line_styles)
         self.style_legend_pos.set(st.legend_pos)
+        self.style_legend_frame.set(getattr(st, "legend_frame", "无"))
         self.style_bg.set(st.background)
         self.style_grid.set(bool(st.show_grid))
         self.style_markers.set(bool(st.markers))
@@ -447,6 +458,7 @@ class StylePanel(Panel):
             row["color"].set("" if not s.color else str(s.color))
             row["linestyle"].set(rev_sls.get(s.linestyle, ""))
             row["linewidth"].set("" if s.linewidth is None else str(s.linewidth))
+            row["legend_label"].set(getattr(s, "legend_label", "") or "")
 
     def _rebuild_series_rows(self, n, parent=None):
         """按初值组数重建「图形设置」的行(保留已有取值)
@@ -472,12 +484,14 @@ class StylePanel(Panel):
         ls_choices = list(_pl.SINGLE_LINESTYLES.keys()) + [""]
         for i in range(max(1, int(n))):
             fr = ttk.Frame(parent)
-            fr.grid(row=i + 1, column=0, columnspan=4, sticky=tk.W)
+            fr.grid(row=i + 1, column=0, columnspan=5, sticky=tk.W)
             vals = old[i] if i < len(old) else {"color": "", "linestyle": "",
-                                                 "linewidth": ""}
+                                                 "linewidth": "",
+                                                 "legend_label": ""}
             v_c = tk.StringVar(value=vals["color"])
             v_ls = tk.StringVar(value=vals["linestyle"])
             v_lw = tk.StringVar(value=vals["linewidth"])
+            v_ll = tk.StringVar(value=vals.get("legend_label", ""))
             ttk.Label(fr, text=f"初值点 {i+1}").pack(side=tk.LEFT, padx=(0, 6))
             # 颜色: 可编辑下拉框 —— 常用色点选, 也接受手动输入
             # (#rrggbb / #rgb / "r,g,b" / 英文色名 / 中文色名, 见 plotting._hex2rgb)
@@ -489,8 +503,13 @@ class StylePanel(Panel):
             cb.pack(side=tk.LEFT, padx=2)
             ttk.Entry(fr, textvariable=v_lw, width=5).pack(side=tk.LEFT,
                                                            padx=2)
+            # 初值点字母: 留空 = 系统默认(初值坐标串 / 庞加莱 P(Q)(...));
+            # 非空 = 覆盖图例文字(如 A/B/C)。随初值组数自动增减。
+            ttk.Entry(fr, textvariable=v_ll, width=6).pack(side=tk.LEFT,
+                                                           padx=2)
             self._series_rows.append({"frame": fr, "color": v_c,
-                                      "linestyle": v_ls, "linewidth": v_lw})
+                                      "linestyle": v_ls, "linewidth": v_lw,
+                                      "legend_label": v_ll})
 
     def _on_palette_changed(self, _evt=None):
         """切换配色方案时更新旁边那行说明"""

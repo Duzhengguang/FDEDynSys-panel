@@ -52,10 +52,13 @@ from dynanasys.gui_basic import BasicPanel  # 稳定性分析页
 from dynanasys.gui_bifurcation import BifurcationPanel  # 周期性分析页
 from dynanasys.gui_codim import CodimPanel        # 余维分岔页
 from dynanasys.gui_style import StylePanel          # 绘图设置页
+from dynanasys.gui_special import SpecialPanel     # 特殊设置页
 from dynanasys.gui_analysis import AnalysisPanel      # 基础性分析页
 from dynanasys.gui_ext import ExtPanel            # 扩展分析页
 from dynanasys.gui_complexity import ComplexityPanel      # 复杂性分析页
+from dynanasys.gui_lyapcoeff import LyapcoeffPanel     # 稳定性与分岔页
 from dynanasys.gui_homo import HomoPanel           # 同宿/异宿轨检测页
+from dynanasys.gui_conservative import ConservativePanel  # 守恒系统页 (混沌海 + KAM 岛屿)
 from dynanasys.gui_pyconsole import PyConsolePanel      # 通用计算页
 from dynanasys.gui_system import SystemPanel           # 系统定义页
 
@@ -223,9 +226,12 @@ class App(tk.Tk):
         self.bif = BifurcationPanel(self, nb)   # 周期性分析页 (v2.5.0 新增, 位于「稳定性分析」之后)
         self.ext = ExtPanel(self, nb)
         self.cx = ComplexityPanel(self, nb)
+        self.lyc = LyapcoeffPanel(self, nb)   # 稳定性与分岔 (l1 / 特征值谱 / 乘子追踪)
         self.codim = CodimPanel(self, nb)   # 余维分岔 (Tier A, 路线图)
         self.homo = HomoPanel(self, nb)   # 同宿 / 异宿轨检测 (Tier B, 路线图)   # v2.6: 复杂性分析(置于「绘图设置」之前)
+        self.cons = ConservativePanel(self, nb)   # 守恒系统 (混沌海 + KAM 岛屿)
         self.style = StylePanel(self, nb)
+        self.special = SpecialPanel(self, nb)   # 特殊设置 (置于「绘图设置」之后)
         self.pyc = PyConsolePanel(self, nb)   # 通用计算 (Python, 置于「绘图设置」之后)
 
         right = ttk.Frame(paned)
@@ -464,6 +470,10 @@ class App(tk.Tk):
         对外返回值与旧版完全一致。
         """
         st = self.style.collect()
+        # 「特殊设置」页: 逐初值点的标记形状/大小/间隔
+        self.special.apply_markers(st)
+        # 「特殊设置」页: 坐标轴标志线 / 标志点 (v1.22.0)
+        self.special.apply_annotations(st)
 
         # 散点图(庞加莱/分岔)的点型/颜色/大小; 大小空/非法 -> None(内置默认)
         _sc = self.analysis.scatter_style()
@@ -1018,14 +1028,11 @@ class App(tk.Tk):
         system = self.on_parse()
         if system is None:
             return
-        if getattr(system, "is_fractional", False):
-            messagebox.showwarning(
-                "分数阶系统",
-                "Lyapunov 指数按约定只在 α=1 时给出。\n\n"
-                "分数阶 (0<α<1) 的变分方程是 D^αδ = Jδ, 需在 Grünwald-Letnikov "
-                "离散的增广映射上求解, 与整数阶的 Benettin + QR 算法不同。\n"
-                "请把阶数 α 设为 1 后再计算。")
-            return
+        # 分数阶 (0<α<1) 自本版起已支持 Lyapunov 指数谱: 统一入口
+        # engine.lyapunov_spectrum 自动转交 fengine (Caputo PECE +
+        # 变分方程 D^αΦ = JΦ + 分段重启 QR), 不再拦截分数阶系统。
+        # 注意: 分数阶 LE 是有限时间量, 收缩方向渐近 → 0,
+        # ΣL = ⟨∇·F⟩ 的 Liouville 强自检不适用 (结果中另行标注)。
         pname = pvar.get().strip()
         if not pname:
             messagebox.showwarning("提示", "该系统没有参数, 无法计算 Lyapunov 指数")
@@ -1072,6 +1079,10 @@ class App(tk.Tk):
                     ic=ic, t_trans=t_trans, t_win=t_win, dt=dt,
                     token=self.token)
                 lines = ["计算结果:"]
+                if getattr(system, "is_fractional", False):
+                    lines.append("注: 分数阶 (α<1) LE 为有限时间指数 (Caputo PECE + "
+                                 "变分方程 D^αΦ = JΦ + 分段重启 QR); 收缩方向渐近 → 0, "
+                                 "ΣL = ⟨∇·F⟩ 的 Liouville 强自检不适用。")
                 for c, row in zip(vals, le):
                     ls = ", ".join(f"L{k+1}={row[k]:+.4f}"
                                    for k in range(len(row)))
@@ -1497,11 +1508,12 @@ class App(tk.Tk):
                     (float(parts[2]), float(parts[3])))
 
         return AnalysisConfig(
-            ic_list=self._get_ic_list(),
+            ic_list=self.special.effective_ic_list(self._get_ic_list()),
             t_end=f(self.sys.t_end_var, 300.0),
             n_points=i(self.sys.npts_var, 14000),
             plot_t0=opt_f(self.analysis.plot_t0_var),
             plot_t1=opt_f(self.analysis.plot_t1_var),
+            plot_specs=self.special.collect_specs(),
             ts_ypad=f(self.analysis.ts_ypad_var, 0.0),
             do_time=self.analysis.do_time.get(),
             do_phase2d=self.analysis.do_phase2d.get(),
@@ -1540,6 +1552,7 @@ class App(tk.Tk):
             # v1.15.0 分岔点标注: 引擎② 精确定位结果, 勾选后才传。
             # 未勾选 -> None -> plot_bifurcation 不画任何标注(与旧版一致)。
             bf_marks=self.bif.collect_marks(),
+            bf_eq_section=self.bif.eq_section_var.get(),
             le_param=self.le_param_var.get(),
             le_start=f(self.le_start_var, 0.5),
             le_end=f(self.le_end_var, 4.0),
@@ -1565,6 +1578,11 @@ class App(tk.Tk):
             basin_t_trans=f(self.basin_ttrans_var, 20.0),
             basin_t_end=f(self.basin_tend_var, 60.0),
             basin_dt=f(self.basin_dt_var, 0.005),
+            basin_legend_actual=self.ext.basin_legend_actual_var.get(),
+            basin_labels=self.basin_labels_var.get().strip(),
+            basin_classify=self.ext.basin_classify_var.get(),
+            basin_window=i(self.basin_win_var, 1000),
+            basin_wstride=i(self.basin_wstride_var, 4),
             do_scan2d=self.ext.do_scan2d.get(),
             scan_p1=(self.scan_p1_var.get().strip() or None),
             scan_p2=(self.scan_p2_var.get().strip() or None),
@@ -1589,7 +1607,31 @@ class App(tk.Tk):
             dpi=i(self.sys.dpi_var, 300),
             fig_size=self._fig_size_inch(),
             style=self._collect_style(),
+            basin_eq_styles=self._collect_basin_eq_styles(),
         )
+
+    def _collect_basin_eq_styles(self):
+        """收集「平衡点/类别样式」面板的 9 组(E0–E5 + limit cycle/chaos + outside;
+        颜色/符号/大小); 留空项不进 dict。槽位索引与盆图标签槽位一一对应
+        (6=极限环, 7=混沌, 8=outside)。"""
+        from dynanasys import plotting as _pl_bf
+        out = []
+        for _cv, _mv, _sv in getattr(self.ext, "basin_eq_style_vars", []):
+            _c = _cv.get().strip()
+            _m = _mv.get().strip()
+            _s = _sv.get().strip()
+            _d = {}
+            if _c:
+                _d["color"] = _c
+            if _m:
+                _d["marker"] = _pl_bf.SCATTER_MARKERS.get(_m, ("o",))[0]
+            if _s:
+                try:
+                    _d["size"] = float(_s)
+                except ValueError:
+                    pass
+            out.append(_d)
+        return out
 
     # ==================================================================
     # 运行
@@ -1759,6 +1801,14 @@ class App(tk.Tk):
                         (self.basic.basic_lefix_result, self.basic.basic_lefix_btn))
                     self._lefix_result_to(msg[1], result_w)
                     btn_w.configure(state=tk.NORMAL)
+                elif kind == "leconv":
+                    self._lefix_result_to(msg[1], self.basic.basic_lefix_result)
+                    self.basic.basic_le_conv_btn.configure(state=tk.NORMAL)
+                    if msg[2]:
+                        self._append_cx_figs(msg[2])
+                    self.prog["value"] = 100
+                    self.prog_lbl.configure(text="完成")
+                    self._log("[LE 收敛检验] 完成")
                 elif kind == "bifscan":
                     self.bif.set_result(msg[1])
                     self.bif.running(False)
@@ -1816,6 +1866,23 @@ class App(tk.Tk):
                     self._log(("[复杂性分析] " if kind == "complexity"
                                else "[复杂性分析·扫描] ")
                               + (txt.splitlines()[0] if txt else ""))
+                elif kind == "lyapcoeff":
+                    _, _figs, txt = msg
+                    self.lyc.set_result(txt)
+                    if _figs:
+                        self._append_cx_figs(_figs)
+                    self.prog["value"] = 100
+                    self.prog_lbl.configure(text="完成")
+                    self._set_running(False)
+                    if getattr(self.lyc, "lyc_run_btn", None) is not None:
+                        self.lyc.lyc_run_btn.configure(state=tk.NORMAL)
+                    if getattr(self.lyc, "lyc_stop_btn", None) is not None:
+                        self.lyc.lyc_stop_btn.configure(state=tk.DISABLED)
+                    if getattr(self.lyc, "lyc_l1spec_btn", None) is not None:
+                        self.lyc.lyc_l1spec_btn.configure(state=tk.NORMAL)
+                    self._log("[稳定性与分岔] "
+                              + (txt.splitlines()[0] if txt else ""))
+
                 elif kind == "codim":
                     _, figs, txt = msg
                     # 按钮归面板所有, 宿主 getattr(self, "codim_run_btn") 永远取不到 ——
@@ -1858,6 +1925,14 @@ class App(tk.Tk):
                     self.homo.hc_run_btn.configure(state=tk.NORMAL)
                     self._log("[同宿/异宿轨检测] " + (txt.splitlines()[0]
                                                      if txt else ""))
+                elif kind == "conservative":
+                    _, figs, txt = msg
+                    self.cons.on_result(txt, figs)
+                    if figs:
+                        self._append_cx_figs(figs)
+                    self._set_running(False)
+                    self._log("[守恒系统] " + (txt.splitlines()[0]
+                                              if txt else ""))
                 elif kind == "failed":
                     self.prog_lbl.configure(text="失败")
                     self._set_running(False)
@@ -1935,6 +2010,7 @@ class App(tk.Tk):
         if size:
             fig.set_size_inches(*size)
         try:
+            fig.tight_layout()  # 防 y 轴标签(x(t)/z)刻度位数多时被裁
             fig.savefig(path, dpi=int(self.sys.dpi_var.get()), facecolor="white")
             self._log(f"[另存] {path}")
         except Exception as exc:
@@ -1981,6 +2057,7 @@ class App(tk.Tk):
                 if size:
                     fig.set_size_inches(*size)
                 try:
+                    fig.tight_layout()  # 防 y 轴标签(x(t)/z)刻度位数多时被裁
                     png = os.path.join(d, base + ".png")
                     svg = os.path.join(d, base + ".svg")
                     fig.savefig(png, dpi=dpi, facecolor="white")
@@ -3013,7 +3090,7 @@ class App(tk.Tk):
             "  · 编辑: 对方程/初值等输入框做剪切/复制/粘贴/全选\n"
             "  · 计算: 平衡点 / 雅可比矩阵 / 特征多项式 / 特征根 /\n"
             "    分数阶稳定性 (Matignon 判据与临界阶数 α*) /\n"
-            "    Lyapunov 指数 (定点与扫描; 仅在 α=1 时有定义) /\n"
+            "    Lyapunov 指数谱 (定点与扫描; 整数阶 / 分数阶均可) /\n"
             "    Kaplan-Yorke 维数\n"
             "  · 作图: 单独运行某一类图 (含功率谱/吸引子盆/\n"
             "    双参数扫描/分形维), 不必反复勾选\n\n"
@@ -3427,10 +3504,10 @@ def self_test(log_path=None):
                            "dz/dt = x*y-8/3*z"], ["x", "y", "z"], {},
                           alpha=0.9))
         except ValueError:
-            pass                                  # 预期: α<1 拒绝计算
+            pass                                  # 预期: α=1 专用封装拒绝 α<1
         else:
-            raise RuntimeError("α<1 时应拒绝计算 Lyapunov 指数")
-        return f"Lorenz λ_max = {lam:+.4f} (α=1); α<1 时按约定拒绝并提示"
+            raise RuntimeError("α<1 时应被 α=1 专用封装拒绝 (通用入口见 engine.lyapunov_spectrum)")
+        return f"Lorenz λ_max = {lam:+.4f} (α=1, 专用封装); α<1 请用统一入口"
 
     check("α=1 最大 Lyapunov 指数", _le_alpha1)
 

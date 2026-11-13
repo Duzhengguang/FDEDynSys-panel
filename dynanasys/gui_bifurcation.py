@@ -120,6 +120,14 @@ class BifurcationPanel(Panel):
                        "瞬态要足够长, 否则未收敛的振荡会被误判为周期轨").grid(
             row=8, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
 
+        # 方案 A: 以平衡点为截面(修复收敛段空白)。默认不选中=原 z=0 方案;
+        # 选中后复用「截面变量/记录变量」设置, 把截面卡在平衡点坐标上。
+        self.eq_section_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            sf, text="以平衡点为截面（收敛段）",
+            variable=self.eq_section_var).grid(
+            row=9, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+
         # ---------- 右栏上排: 「判定参数」与「精确定位」**并排**两列 ----------
         # 两者竖着堆时右栏比左栏高出约 120px —— 那部分高度是纯浪费,
         # 而结果框的高度 = 整页高度 − 上行控件区高度, 于是结果框白白矮 120px。

@@ -180,8 +180,60 @@ class ExtPanel(Panel):
                        second_default="60")
         self.app._grid_row(bn, 5, "步长 dt:", "basin_dt", None, "0.005", width=8)
         ttk.Label(bn, foreground="#666",
-                  text="终态归属最近平衡点; 未收敛者归为『标签外』(多为周期/混沌吸引子)").grid(
+                  text="终态归属最近平衡点; 分类开启时未收敛者按末态窗口细分为极限环/混沌").grid(
             row=6, column=0, columnspan=4, sticky=tk.W)
+        self.basin_classify_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bn, text="非平衡点分类(极限环/混沌)",
+                        variable=self.basin_classify_var).grid(
+            row=7, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+        self.app._grid_row(bn, 8, "末态窗口步数,步距:", "basin_win", None, "1000", width=6,
+                       second_label=",", second_key="basin_wstride",
+                       second_default="4")
+        self.basin_legend_actual_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bn, text="图例只列实际出现的平衡点",
+                        variable=self.basin_legend_actual_var).grid(
+            row=9, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+        self.app._grid_row(bn, 10, "图例字母(逗号分隔):", "basin_labels", None, "", width=22)
+
+        # ---- 平衡点/类别样式(颜色/符号/大小); 留空 = 系统默认 ----
+        # 槽位(方案A 固定): 0-5=平衡点 E0-E5, 6=极限环, 7=混沌, 8=outside;
+        # 留空时极限环/混沌回退 palette 槽位色(#ff00ff/#8c8c8c)。
+        # 双列布局: E0-E4 左列, E5/极限环/混沌/outside 右列(防面板超高)。
+        bf = ttk.LabelFrame(bn, text="平衡点/类别样式（留空=系统默认）")
+        bf.grid(row=11, column=0, columnspan=4, sticky="we", pady=(4, 0))
+        for _c, _t in ((0, "类别"), (1, "颜色"), (2, "符号"), (3, "大小"),
+                       (4, "类别"), (5, "颜色"), (6, "符号"), (7, "大小")):
+            ttk.Label(bf, text=_t).grid(row=0, column=_c, sticky=tk.W,
+                                        padx=(14, 2) if _c == 4 else 2)
+        from dynanasys import plotting as _pl_bf
+        _slot_names = ([f"E{k}" for k in range(6)]
+                       + ["limit cycle", "chaos", "outside"])
+        self.basin_eq_style_vars = []
+        for _k, _nm in enumerate(_slot_names):
+            _row = 1 + (_k if _k < 5 else _k - 5)
+            _c0 = 0 if _k < 5 else 4
+            ttk.Label(bf, text=_nm).grid(row=_row, column=_c0, sticky=tk.W, padx=2)
+            _cv = tk.StringVar(value="")
+            ttk.Combobox(bf, textvariable=_cv, width=7,
+                         values=_pl_bf.COMMON_COLORS).grid(row=_row, column=_c0 + 1, sticky=tk.W, pady=1)
+            _mv = tk.StringVar(value="")
+            ttk.Combobox(bf, textvariable=_mv, width=7,
+                         values=list(_pl_bf.SCATTER_MARKERS)).grid(row=_row, column=_c0 + 2, sticky=tk.W, pady=1)
+            _sv = tk.StringVar(value="")
+            ttk.Entry(bf, textvariable=_sv, width=4).grid(row=_row, column=_c0 + 3, sticky=tk.W, pady=1)
+            self.basin_eq_style_vars.append((_cv, _mv, _sv))
+
+        # 标签外(outside): 始终放最后一行
+        ttk.Label(bf, text="outside").grid(row=1 + 8, column=0, sticky=tk.W, padx=2)
+        _cv = tk.StringVar(value="")
+        ttk.Combobox(bf, textvariable=_cv, width=9,
+                     values=_pl_bf.COMMON_COLORS).grid(row=1 + 8, column=1, sticky=tk.W, pady=1)
+        _mv = tk.StringVar(value="")
+        ttk.Combobox(bf, textvariable=_mv, width=9,
+                     values=list(_pl_bf.SCATTER_MARKERS)).grid(row=1 + 8, column=2, sticky=tk.W, pady=1)
+        _sv = tk.StringVar(value="")
+        ttk.Entry(bf, textvariable=_sv, width=5).grid(row=1 + 8, column=3, sticky=tk.W, pady=1)
+        self.basin_eq_style_vars.append((_cv, _mv, _sv))
 
         # ---------- 双参数扫描 (左列, 功率谱下方) ----------
         sc = ttk.LabelFrame(col_l, text="双参数扫描 (参数平面)")
