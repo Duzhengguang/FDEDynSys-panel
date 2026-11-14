@@ -46,11 +46,11 @@
 </head>
 <body>
 <div class="page">
-<div class="meta">DynAnaSys 系列 · 生成于 v2.38.12（源文件 用户手册.md）</div>
+<div class="meta">DynAnaSys 系列 · 生成于 v2.38.13（源文件 用户手册.md）</div>
 <h1>FDEDynSys v2.38.9 用户手册</h1>
 <blockquote>
 <p><strong>软件名称</strong> FDEDynSys（分数阶微分方程动力系统分析与可视化软件）
-<strong>版本</strong> v2.38.12 ｜ <strong>开发完成日期</strong> 2026-10-26 ｜ <strong>开发方式</strong> 独立开发
+<strong>版本</strong> v2.38.13 ｜ <strong>开发完成日期</strong> 2026-10-26 ｜ <strong>开发方式</strong> 独立开发
 <strong>运行环境</strong> Windows 10/11；Python 3.10 及以上（开发环境 3.14.4）</p>
 </blockquote>
 <hr>
@@ -541,7 +541,7 @@ l1 = −2 / +2；Lorenz 在 ρ = 24.736842 处已知亚临界，实算 l1 = +4.7
 <h4>Kaplan-Yorke 维数</h4>
 <p>用当前参数与初值的单点谱算 D_KY（LE 谱累积和线性插值）：<strong>非整数即分形吸引子</strong>。3 维混沌系统典型值 2.0–2.1，超混沌系统可大于 3。</p>
 <blockquote>
-<p><strong>分数阶 / 随机注意</strong>：分数阶（α&lt;1）现在也能算 LE 谱——选中「分数阶」建模后，统一入口自动切换为 Caputo PECE + 变分方程 <code>D<sup>α</sup>Φ = J(x)Φ</code> + 分段重启 QR（见 §4.3）。注意分数阶 LE 是<strong>有限时间</strong>指数，收缩方向渐近 LE → 0，<strong>散度自检 ΣL = −div 不严格成立</strong>，与整数阶不同。整数阶那套「ΣL=⟨∇·F⟩」强自检仅对整数阶有效；分数阶快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。随机系统的 λ₁ 需多条噪声实现平均。</p>
+<p><strong>分数阶 / 随机注意</strong>：分数阶（α&lt;1）现在也能算 LE 谱——选中「分数阶」建模后，统一入口自动切换为 Caputo PECE + 变分方程 <code>D<sup>α</sup>Φ = J(x)Φ</code> + 全历史 Benettin QR 重标度（见 §4.3）。注意分数阶 LE 是<strong>有限时间</strong>指数，收缩方向渐近 LE → 0，<strong>Liouville 强自检 ΣL = ⟨∇·F⟩ 不适用</strong>，与整数阶不同。整数阶那套「ΣL=⟨∇·F⟩」强自检仅对整数阶有效；分数阶快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。随机系统的 λ₁ 需多条噪声实现平均。</p>
 </blockquote>
 <h3>4.10 扩展分析</h3>
 <p>四类"看得更宽"的诊断图，可勾选后一起跑，也可用「作图」菜单单项触发。</p>
