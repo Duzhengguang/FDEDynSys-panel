@@ -46,11 +46,11 @@
 </head>
 <body>
 <div class="page">
-<div class="meta">DynAnaSys 系列 · 生成于 v2.38.10（源文件 用户手册.md）</div>
+<div class="meta">DynAnaSys 系列 · 生成于 v2.38.11（源文件 用户手册.md）</div>
 <h1>FDEDynSys v2.38.9 用户手册</h1>
 <blockquote>
 <p><strong>软件名称</strong> FDEDynSys（分数阶微分方程动力系统分析与可视化软件）
-<strong>版本</strong> v2.38.10 ｜ <strong>开发完成日期</strong> 2026-10-26 ｜ <strong>开发方式</strong> 独立开发
+<strong>版本</strong> v2.38.11 ｜ <strong>开发完成日期</strong> 2026-10-26 ｜ <strong>开发方式</strong> 独立开发
 <strong>运行环境</strong> Windows 10/11；Python 3.10 及以上（开发环境 3.14.4）</p>
 </blockquote>
 <hr>
@@ -471,7 +471,7 @@ atan asin acos atan2 floor ceil heaviside max min
 <p><strong>报告内容</strong>：l1 数值、超/亚临界判定、分岔点参数值、平衡点 x0、角频率 ω0、
 特征对 λ、所用导数算法。</p>
 <blockquote>
-<p>计算落在<strong>整数阶骨架（α=1）</strong>上，与各版「Lyapunov 谱仅在 α=1 有定义」的既有约定一致。
+<p>计算落在<strong>整数阶骨架（α=1）</strong>上，这与 LE 谱的分数阶支持是两回事：l1 谱是 Hopf 正规形量，依赖平衡点线性化；LE 谱现已支持分数阶 α&lt;1（见 §4.3）。
 与「余维分岔」页的 A3 项同源：那边是余维-2 分类中的一环，本页是独立的精算入口。</p>
 </blockquote>
 <p><strong>l1 约定与数值标定</strong>：Kuznetsov 归一化，<code>l1 = 2s</code>（s 为径向 Hopf 的 <code>ṙ = μr + s·r³</code>
@@ -541,7 +541,7 @@ l1 = −2 / +2；Lorenz 在 ρ = 24.736842 处已知亚临界，实算 l1 = +4.7
 <h4>Kaplan-Yorke 维数</h4>
 <p>用当前参数与初值的单点谱算 D_KY（LE 谱累积和线性插值）：<strong>非整数即分形吸引子</strong>。3 维混沌系统典型值 2.0–2.1，超混沌系统可大于 3。</p>
 <blockquote>
-<p><strong>分数阶 / 随机注意</strong>：LE 谱<strong>仅在 α = 1 且确定性系统时有定义</strong>（Benettin 的 QR 正交化依赖整数阶流）。分数阶请改用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α），随机系统的 λ₁ 需多条噪声实现平均。</p>
+<p><strong>分数阶 / 随机注意</strong>：分数阶（α&lt;1）现在也能算 LE 谱——选中「分数阶」建模后，统一入口自动切换为 Caputo PECE + 变分方程 <code>D<sup>α</sup>Φ = J(x)Φ</code> + 分段重启 QR（见 §4.3）。注意分数阶 LE 是<strong>有限时间</strong>指数，收缩方向渐近 LE → 0，<strong>散度自检 ΣL = −div 不严格成立</strong>，与整数阶不同。整数阶那套「ΣL=⟨∇·F⟩」强自检仅对整数阶有效；分数阶快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。随机系统的 λ₁ 需多条噪声实现平均。</p>
 </blockquote>
 <h3>4.10 扩展分析</h3>
 <p>四类"看得更宽"的诊断图，可勾选后一起跑，也可用「作图」菜单单项触发。</p>
@@ -727,7 +727,7 @@ l1 = −2 / +2；Lorenz 在 ρ = 24.736842 处已知亚临界，实算 l1 = +4.7
 <li><strong>时序图显示</strong>：「只画时间区间」形如 <code>50, 200</code>，只画这一段用来切掉瞬态，留空则画全程；「上下留白」按振幅倍数扩 y 轴范围，<code>0</code> = 现行自适应、负数 = 裁切放大细节。</li>
 <li><strong>三维投影 / 投影图坐标轴</strong>：「三维投影（留空=全部）」填 <code>x,y,z</code> 只出一张、填 <code>x,y,z; x,y,w</code> 出两张（分号分隔），4 维及以上可任选组合；「投影图坐标轴」默认各自自适应，也可固定为统一范围便于并列比较。</li>
 <li><strong>分岔图</strong>：「扫描参数 / 区间 / 步数」中步数 = 区间被分成的段数（实际点数 = 步数+1），越大边界越锐、越慢；「显示范围」形如 <code>2,3</code> 只裁坐标轴不动计算，想放大窗口不必重跑；「多初值」模式下每行初值各扫一遍全区间再叠加成一张图，用于揭示多稳区与迟滞。</li>
-<li><strong>Lyapunov 指数谱</strong>：耗时 ≈ 步数 ×（采样时长 / dt），整套分析里最慢的一项；先用小步数（如 60）试跑确认形态，再加密到 300–600 步出终稿。</li>
+<li><strong>Lyapunov 指数谱</strong>：耗时 ≈ 步数 ×（采样时长 / dt）；先用小步数（如 60）试跑确认形态，再加密到 300–600 步出终稿。<strong>分数阶 LE 谱已默认启用 Numba 整循环加速</strong>（默认口径实测约 1.3 分钟），无 numba 时自动回退；临界点精确复核设 <code>DYNANASYS_LE_ENGINE=numpy</code>。</li>
 </ul>
 <p><strong>庞加莱截面 · 新增设置项</strong></p>
 <ul>
