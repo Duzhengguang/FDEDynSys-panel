@@ -1077,7 +1077,8 @@ class App(tk.Tk):
                 _, le = engine.lyapunov_spectrum(
                     system, pname, param_values=vals,
                     ic=ic, t_trans=t_trans, t_win=t_win, dt=dt,
-                    token=self.token)
+                    token=self.token,
+                    phi_delayed=self.le_phi_delayed.get())
                 lines = ["计算结果:"]
                 if getattr(system, "is_fractional", False):
                     lines.append("注: 分数阶 (α<1) LE 为有限时间指数 (Caputo PECE + "
@@ -1560,6 +1561,7 @@ class App(tk.Tk):
             le_t_trans=f(self.le_trans_var, 50.0),
             le_t_win=f(self.le_win_var, 300.0),
             le_dt=f(self.le_dt_var, 0.005),
+            le_phi_delayed=self.le_phi_delayed.get(),
             # --- v1.1 扩展分析 ---
             do_power=self.ext.do_power.get(),
             pw_var=(self.pw_var_var.get().strip() or None),
@@ -3000,7 +3002,8 @@ class App(tk.Tk):
             try:
                 _, le = engine.lyapunov_spectrum(
                     system, ic=ic, t_trans=t_trans, t_win=t_win, dt=dt,
-                    token=self.token)
+                    token=self.token,
+                    phi_delayed=self.le_phi_delayed.get())
                 row = [float(v) for v in np.asarray(le, dtype=float).ravel()]
                 d = kaplan_yorke_dimension(row)
                 ls = ", ".join(f"L{k+1}={v:+.4f}"
