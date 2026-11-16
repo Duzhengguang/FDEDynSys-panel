@@ -333,7 +333,9 @@ class AnalysisPanel(Panel):
                        ["fixed", "continuation"], "fixed", width=14)
         self.app._grid_row(bf, 5, "瞬态/采样时长:", "bf_trans", None, "100", width=8,
                        second_label="", second_key="bf_win", second_default="200")
-        self.app._grid_row(bf, 6, "步长 dt:", "bf_dt", None, "0.01", width=8)
+        self.app._grid_row(bf, 6, "步长 dt:", "bf_dt", None, "0.01", width=8,
+                       second_label="步数上限", second_key="bf_max_steps",
+                       second_default="12000", second_width=10)
         # 散点样式: 点型/颜色/大小 (默认与内置值一致, 出图不变)
         self.app._grid_row(bf, 7, "点型:", "bf_marker",
                        list(_pl.SCATTER_MARKERS), "圆圈", width=10)

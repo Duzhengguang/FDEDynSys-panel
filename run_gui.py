@@ -1547,6 +1547,7 @@ class App(tk.Tk):
             bf_t_trans=f(self.bf_trans_var, 100.0),
             bf_t_win=f(self.bf_win_var, 200.0),
             bf_dt=f(self.bf_dt_var, 0.01),
+            bf_max_steps=i(self.bf_max_steps_var, 12000),
             # 显示范围: 留空=None(自适应), 只裁坐标轴不影响扫描
             bf_xlim=opt_range(self.bf_xrange_var, "分岔图参数轴显示范围"),
             bf_ylim=opt_range(self.bf_yrange_var, "分岔图记录量显示范围"),
