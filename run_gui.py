@@ -35,7 +35,8 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 
 import numpy as np
 
-from dynanasys.parser import ODESystem, EquationParseError, scan_parameters
+from dynanasys.parser import (ODESystem, EquationParseError,
+                             scan_parameters, parse_orders_text)
 from dynanasys import models
 from dynanasys.runner import AnalysisConfig, run_all, format_equilibria, \
     kaplan_yorke_dimension, classify_lyapunov, parse_triple_spec
@@ -1402,18 +1403,19 @@ class App(tk.Tk):
             out = [[1.0] * len(self.var_list)]
         return out
 
-    def _alpha_kw(self):
-        """读取「阶数 α」输入框; α=1(或空)时不覆盖方程左端写出的阶数"""
+    def _alpha_kw(self, n_dim=None):
+        """读取「阶数 α」输入框 -> ODESystem 的阶数关键字实参
+
+        支持单值(各方程同阶)与逗号分隔的多值(逐方程阶数, 非同阶), 如
+        「0.9」「0.9,0.92,0.93」。空或全 1 时不覆盖方程左端写出的阶数。
+        """
+        if self.sys.sys_kind.get() != "frac":
+            return {}
         txt = self.sys.alpha_var.get().strip()
         if not txt:
             return {}
-        try:
-            val = float(txt)
-        except ValueError:
-            raise EquationParseError(f"阶数 α 的取值 '{txt}' 不是合法数值")
-        if abs(val - 1.0) < 1e-12:
-            return {}
-        return {"alpha": val}
+        return parse_orders_text(txt, n_dim)
+
 
     def _build_system(self):
         eqs = self._get_equations()
@@ -1421,7 +1423,7 @@ class App(tk.Tk):
             raise EquationParseError("方程为空")
         varnames = self._get_varnames(len(eqs))
         return ODESystem(eqs, variables=varnames, params=self._get_params(),
-                         **self._alpha_kw())
+                         **self._alpha_kw(len(eqs)))
 
     def _fig_size_inch(self):
         """读取图片长度/宽度(版面像素, 100dpi 基准), 换算成英寸元组
@@ -2716,9 +2718,10 @@ class App(tk.Tk):
             a_txt = self.sys.alpha_var.get().strip()
             if a_txt:
                 try:
-                    if abs(float(a_txt) - 1.0) > 1e-12:
+                    # 全 1 或无实义时 parse_orders_text 返回 {}, 不必落盘
+                    if parse_orders_text(a_txt, len(eqs)):
                         fh.write(f"# 阶数: {a_txt}\n")
-                except ValueError:
+                except EquationParseError:
                     pass
             for e in eqs:
                 fh.write(e + "\n")
@@ -2907,11 +2910,8 @@ class App(tk.Tk):
         except ValueError as exc:
             messagebox.showwarning("提示", str(exc))
             return
-        try:
-            alpha = float(self.sys.alpha_var.get().strip() or 1.0)
-        except ValueError:
-            messagebox.showerror("错误", "阶数 α 取值不合法")
-            return
+        # 阶数取系统实际生效值: α 框可能是逗号列表(非同阶), float() 会失败
+        alpha = float(getattr(system, "alpha", 1.0))
         try:
             eqs = fengine.fractional_equilibria(system, alpha)
         except Exception as exc:
