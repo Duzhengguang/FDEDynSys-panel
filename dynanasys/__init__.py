@@ -22,7 +22,7 @@ from . import engine, plotting, models, fractional, fengine
 from . import bifscan, bifpoint, floquet
 from . import complexity
 
-__version__ = "2.39.3"
+__version__ = "2.40.0"
 
 __all__ = ["ODESystem", "EquationParseError", "engine", "plotting", "models",
            "fractional", "fengine", "bifscan", "bifpoint", "floquet",
