@@ -130,7 +130,7 @@ class SpecialPanel(Panel):
         ttk.Button(r3, text="恢复默认", width=10,
                    command=self.reset).pack(side=tk.LEFT, padx=4)
 
-        # ---- 分数阶 PECE 预测器口径 (v2.40.0 新增) ----
+        # ---- 分数阶 PECE 预测器口径 (v2.41.1) ----
         r4 = ttk.Frame(gf)
         r4.pack(fill=tk.X, pady=2)
         ttk.Label(r4, text="分数阶预测器:").pack(side=tk.LEFT)
