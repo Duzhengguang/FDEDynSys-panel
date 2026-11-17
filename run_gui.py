@@ -1605,6 +1605,9 @@ class App(tk.Tk):
             boxdim_vars=(self.boxdim_vars_var.get().strip() or None),
             boxdim_n_sizes=i(self.boxdim_nsizes_var, 14),
             boxdim_sat_frac=f(self.boxdim_sat_var, 0.35),
+            predictor=("rectangle" if getattr(self.special, "sp_predictor_var", None)
+                       and "矩形" in self.special.sp_predictor_var.get()
+                       else "trapezoid"),
             outdir=self.analysis.outdir_var.get().strip() or self.analysis.DEFAULT_OUTDIR,
             save=self.analysis.save_var.get(),
             dpi=i(self.sys.dpi_var, 300),

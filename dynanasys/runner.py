@@ -425,6 +425,8 @@ class AnalysisConfig:
                 # 分形维(盒计数)
                 do_boxdim=False, boxdim_vars=None, boxdim_n_sizes=14,
                 boxdim_sat_frac=0.35,
+                # 分数阶 PECE 预测器口径(仅主轨迹; 'trapezoid' 默认 / 'rectangle' 论文)
+                predictor="trapezoid",
                 # --- 其它 ---
                 # --- 绘图样式(v1.2; None=用内置默认设置) ---
                 style=None,
@@ -530,6 +532,7 @@ class AnalysisConfig:
         self.boxdim_vars = boxdim_vars
         self.boxdim_n_sizes = int(boxdim_n_sizes)
         self.boxdim_sat_frac = float(boxdim_sat_frac)
+        self.predictor = str(predictor)
 
         self.outdir = outdir
         self.save = save
@@ -651,7 +654,7 @@ def _run_all_impl(system, cfg: AnalysisConfig, token=None, log=print,
         for i, ic in enumerate(cfg.ic_list):
             rep(0.05 * (i + 1) / len(cfg.ic_list), f"积分初值 {i+1}")
             t, traj = engine.simulate(system, ic, cfg.t_end, cfg.n_points,
-                                      token=token)
+                                      token=token, predictor=cfg.predictor)
             label = _point_label(i, ic, system.dim, italic=True)
             results.append((t, traj, label))
             ok = bool(np.all(np.isfinite(traj)))

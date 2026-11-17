@@ -130,6 +130,19 @@ class SpecialPanel(Panel):
         ttk.Button(r3, text="恢复默认", width=10,
                    command=self.reset).pack(side=tk.LEFT, padx=4)
 
+        # ---- 分数阶 PECE 预测器口径 (v2.40.0 新增) ----
+        r4 = ttk.Frame(gf)
+        r4.pack(fill=tk.X, pady=2)
+        ttk.Label(r4, text="分数阶预测器:").pack(side=tk.LEFT)
+        self.sp_predictor_var = tk.StringVar(value="梯形（默认）")
+        ttk.Combobox(r4, textvariable=self.sp_predictor_var, width=18,
+                     state="readonly",
+                     values=["梯形（默认）", "论文矩形（Diethelm）"]).pack(
+            side=tk.LEFT, padx=4)
+        ttk.Label(r4, foreground="#888",
+                  text="(矩形用于严格复现论文数值; 分岔/LE 不受影响)").pack(
+            side=tk.LEFT)
+
         # ---- 坐标轴标志线 / 标志点 (v1.22.0 新增) ----
         # 布局参照用户给的线框示意: 每组一行「启用 + 标签 + 值 + 线型 + 颜色 + 粗细」,
         # 其下再一行「文字」; 标志点单行。默认复选框未选中(关闭), 留空=默认。
@@ -529,6 +542,7 @@ class SpecialPanel(Panel):
         self.sp_marksize_var.set("")
         self.sp_seed_var.set("")
         self.sp_level_var.set("")
+        self.sp_predictor_var.set("梯形（默认）")
         self.sp_eps_var.set("0.01")
         self.sp_rand_range_var.set("-1, 1")
         # 坐标轴标志线/标志点 (v1.22.0): 复选框复位为未选中, 其余清空为默认
