@@ -128,6 +128,16 @@ class BifurcationPanel(Panel):
             variable=self.eq_section_var).grid(
             row=9, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
 
+        # 能力边界提示(不改任何判定逻辑): 本页引擎依赖经典 Floquet 理论,
+        # 对分数阶系统一律拒绝; α 分岔走「基础性分析」页的分岔扫描。
+        ttk.Label(sf, foreground="#666", wraplength=340, justify=tk.LEFT,
+                  text="仅整数阶：本页用庞加莱映射 + Floquet 乘子，分数阶"
+                       "系统（α<1）没有经典单值性矩阵，会被拒绝。"
+                       "要以 α 作分岔参数，请到「基础性分析 → 分岔图」"
+                       "把「扫描参数」选成 α"
+                  ).grid(row=10, column=0, columnspan=4, sticky=tk.W,
+                         pady=(2, 0))
+
         # ---------- 右栏上排: 「判定参数」与「精确定位」**并排**两列 ----------
         # 两者竖着堆时右栏比左栏高出约 120px —— 那部分高度是纯浪费,
         # 而结果框的高度 = 整页高度 − 上行控件区高度, 于是结果框白白矮 120px。
